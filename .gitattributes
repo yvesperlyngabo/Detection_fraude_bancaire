@@ -1,5 +1,5 @@
 # Empêche Git de convertir les fins de ligne (LF/CRLF) sur les fichiers binaires,
-# ce qui corromprait leur contenu (notamment fraud_model.pkl sous Windows).
+# ce qui corromprait leur contenu (notamment les artefacts .pkl).
 
 *.pkl   binary
 *.joblib binary

@@ -8,6 +8,8 @@ import streamlit as st
 # Palette sémantique des statuts (utilisée par les graphiques Plotly ET les badges HTML)
 COULEURS_TARGET = {"Normal": "#34D399", "Suspect": "#F5A524", "Fraude": "#FB4570"}
 CLASSE_CSS = {"Normal": "badge-normal", "Suspect": "badge-suspect", "Fraude": "badge-fraude"}
+# Les modèles binaires produisent Normal / Fraude ; Suspect reste disponible pour les
+# niveaux de risque intermédiaires affichés dans l'interface.
 
 
 def injecter_theme():
@@ -175,7 +177,7 @@ def render_sidebar_brand():
             <div class="sidebar-emblem"><span>🏦</span></div>
             <div>
                 <p class="sidebar-brand-title">Détection de fraude</p>
-                <p class="sidebar-brand-sub">Surveillance bancaire</p>
+                <p class="sidebar-brand-sub">Surveillance financière</p>
             </div>
         </div>
         """,

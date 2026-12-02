@@ -52,11 +52,11 @@ def generer_pdf_historique(df: pd.DataFrame) -> bytes:
     doc = SimpleDocTemplate(
         buffer, pagesize=landscape(A4),
         leftMargin=1.5 * cm, rightMargin=1.5 * cm, topMargin=1.5 * cm, bottomMargin=1.5 * cm,
-        title="Historique des prédictions - Détection de fraude bancaire",
+        title="Historique des prédictions - Détection de fraude financière",
     )
 
     story = [
-        Paragraph("Historique des prédictions — Détection de fraude bancaire", styles["Title"]),
+        Paragraph("Historique des prédictions — Détection de fraude financière", styles["Title"]),
         Paragraph(
             f"Généré le {pd.Timestamp.now().strftime('%d/%m/%Y à %H:%M')} — {len(df)} transaction(s) analysée(s)",
             styles["Normal"],
@@ -65,8 +65,8 @@ def generer_pdf_historique(df: pd.DataFrame) -> bytes:
     ]
 
     colonnes_affichees = [
-        "Horodatage", "Type de transaction", "Status operation", "Localisation",
-        "Montant", "Statut prédit", "Probabilité Fraude (%)",
+        "Horodatage", "Source", "Montant", "Seuil utilisé",
+        "Statut prédit", "Probabilité Fraude (%)",
     ]
     colonnes_affichees = [c for c in colonnes_affichees if c in df.columns]
     data = [colonnes_affichees] + df[colonnes_affichees].astype(str).values.tolist()

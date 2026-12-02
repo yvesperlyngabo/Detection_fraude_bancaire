@@ -1,213 +1,293 @@
-# 🏦 Détection de la fraude bancaire
+# 🛡️ FraudGuard AI
 
-Application Streamlit de détection de fraude bancaire, construite à partir du pipeline de
-machine learning développé et validé dans le notebook `detection_fraude_bancaire.ipynb`
-(exploration des données, feature engineering, comparaison de modèles, optimisation par
-GridSearchCV, calibrage d'un seuil de décision).
+**Plateforme de détection de fraude financière et de supervision des risques** pour équipes
+fintech et centres opérationnels de sécurité (SOC).
 
-## 📁 Structure du projet
+FraudGuard AI réunit trois moteurs supervisés — **Card Banking**, **Mobile Money** et
+**E-commerce Payment** — dans une interface sombre/clair au style fintech. Les transactions sont
+scorées, expliquées, transformées en alertes puis suivies jusqu'à l'investigation.
+
+> **Principe clé :** le score affiché (0-100) est un **indice de risque relatif au canal**, pas une
+> probabilité de fraude. Une fraude n'est déclarée confirmée qu'après une investigation humaine.
+
+---
+
+## ✨ Fonctionnalités
+
+- **11 pages métier** : tableau de bord, transactions, détection, alertes, investigations, modèles
+  ML, surveillance, utilisateurs, audit, incidents et paramètres.
+- **3 pipelines ML dédiés** avec split temporel, seuils calibrés sur validation et artefacts
+  versionnés.
+- **Scoring explicable** : jauge, niveau de risque, recommandation, signaux contributifs et
+  explication en langage clair.
+- **File d'alertes priorisée** avec attribution, réattribution, notes et confirmation des actions
+  sensibles.
+- **Investigations** avec classification finale `PENDING`, `CONFIRMED_FRAUD`, `FALSE_POSITIVE` ou
+  `INCONCLUSIVE`, notes et historique complet.
+- **Registre de modèles** : version, statut `VALIDATED` / `EXPERIMENTAL`, ROC-AUC, Average
+  Precision, précision, rappel, F1, seuils et empreinte SHA-256.
+- **Surveillance** : dérive des scores (test KS), intégrité des artefacts et alertes de gouvernance.
+- **Audit immuable** : journal en chaîne de hachés SHA-256, vérification d'intégrité, aucun secret
+  ni donnée personnelle brute.
+- **Persistance SQLite** automatique, **Docker** prêt à l'emploi et **tests** de la plateforme.
+- **Responsive** desktop, laptop, tablette et smartphone : sidebar compacte, cartes empilées,
+  tableaux défilables et animations légères.
+
+---
+
+## 🧭 Pages de la plateforme
+
+| Page | Contenu principal |
+|---|---|
+| **Tableau de bord** | Volume de transactions, fraudes confirmées, alertes ouvertes, répartition des risques et activité d'audit. |
+| **Transactions** | Filtres avancés (canal, risque, décision, montant, recherche), détail explicable et import CSV avec validation. |
+| **Détection des fraudes** | Scoring manuel d'une transaction par canal, jauge, niveau, recommandation et signaux. |
+| **Alertes** | Priorités `CRITICAL` / `HIGH` / `MEDIUM` / `LOW`, fiches, attribution, notes, historique et création d'investigation. |
+| **Investigations** | Affectation, notes, classification finale, confirmation obligatoire et historique. |
+| **Modèles ML** | Cartes par canal, métriques de test, intégrité SHA-256, activation contrôlée et candidats expérimentaux non déployés. |
+| **Surveillance** | État par canal, dérive, distribution production/référence et vérification globale des artefacts. |
+| **Utilisateurs** | Annuaire de démonstration, rôles, périmètre d'accès et charge par enquêteur. |
+| **Audit** | Journal chaîné, filtres, vérification d'intégrité, acteurs et actions sensibles. |
+| **Incidents** | Déclaration, sévérité, statut, responsable, note de suivi et historique. |
+| **Paramètres** | Profil, thème, notifications, gouvernance ML, politique de rétention et export de configuration sans secret. |
+
+---
+
+## 🎭 Rôles de démonstration (sans authentification)
+
+L'application fonctionne **volontairement sans connexion, sans mot de passe et sans MFA**. Le rôle
+courant se choisit dans la barre latérale ; il sert à illustrer la séparation des responsabilités.
+
+| Rôle | Périmètre principal |
+|---|---|
+| `admin` | Accès complet, y compris la gestion des utilisateurs. |
+| `analyst` | Transactions, détection, alertes, investigations, modèles, surveillance, incidents. |
+| `investigator` | Transactions, alertes, investigations, surveillance, incidents. |
+| `auditor` | Transactions, modèles, surveillance, audit, incidents. |
+| `viewer` | Consultation : tableau de bord, transactions, modèles, surveillance, paramètres. |
+
+Les permissions sont appliquées par le routeur et la navigation est filtrée par rôle. Les noms et
+adresses présents dans l'annuaire sont des **données de démonstration**, pas des comptes réels.
+
+---
+
+## 🧠 Modèles et scoring
+
+### Un modèle par canal
+
+| Canal | Jeu d'entraînement | Modèle retenu | Split |
+|---|---|---|---|
+| `card_banking` | Credit Card Fraud Detection | XGBoost | Temporel 70 / 15 / 15 |
+| `ecommerce` | IEEE / Fraud Detection e-commerce | HistGradientBoosting | Train 2019 → validation 2020-06, test 2020-06 → 2020-12 |
+| `mobile_money` | PaySim (sans soldes ni `isFlaggedFraud`) | XGBoost | Temporel par `step` |
+
+Les artefacts entraînés sont versionnés dans `model/artifacts/`. **Aucun réentraînement n'a lieu au
+démarrage de l'application ni dans l'image Docker.**
+
+### Résultats de référence (test temporel)
+
+| Canal | Modèle | AUC-PR | Rappel | Précision | F1 |
+|---|---|---:|---:|---:|---:|
+| Card Banking | XGBoost | 0,764 | 0,731 | 0,864 | 0,792 |
+| E-commerce | HistGradientBoosting | 0,885 | 0,772 | 0,883 | 0,824 |
+| Mobile Money | XGBoost (sans soldes) | 0,343 | 0,376 | 0,440 | 0,405 |
+
+La performance plus faible du mobile money est attendue : PaySim contient peu de variables
+comportementales une fois les soldes retirés. Le modèle reste volontairement réaliste.
+
+### Échelle de risque et décisions
+
+Le score 0-100 est une projection par morceaux du rang percentile de la probabilité interne. Cette
+projection conserve la décision opérationnelle tout en évitant que les seuils ne soient écrasés dans
+les derniers centièmes de la distribution.
+
+| Score | Niveau | Décision recommandée |
+|---:|---|---|
+| `< 60` | `LOW` | `ACCEPT` |
+| `60 – 75` | `MEDIUM` | `REVIEW` |
+| `75 – 90` | `HIGH` | `REVIEW` |
+| `≥ 90` | `CRITICAL` | `BLOCK` |
+
+- Les seuils `F1` et `F2` sont calibrés **sur la validation**, jamais sur le test.
+- La probabilité interne reste stockée pour l'audit et le calcul des seuils ; elle n'est pas
+  présentée comme une probabilité de fraude dans l'interface.
+- Une recommandation `BLOCK` **n'est pas** une fraude confirmée : seule une investigation clôturée
+  avec `CONFIRMED_FRAUD` fait foi.
+
+### Gouvernance
+
+- Aucune activation automatique et aucun réentraînement automatique.
+- Un modèle ne peut être activé que s'il est `VALIDATED`, si son artefact est intact et si
+  l'administrateur coche explicitement la confirmation.
+- Les candidats expérimentaux sont affichés à titre informatif ; ils ne disposent d'aucun artefact
+  activable.
+- Le registre conserve la version, les métriques, les seuils, la date et l'empreinte SHA-256.
+
+---
+
+## 🔒 Données et confidentialité
+
+FraudGuard AI **ne stocke aucune donnée personnelle brute** :
+
+- pas de numéro de carte (`cc_num`), nom, adresse, date de naissance (`dob`) ou identifiant de
+  transaction bancaire personnel dans la base ;
+- seules les **features préparées** et un **aperçu non sensible** sont persistés ;
+- les identifiants affichés sont des identifiants techniques (`TX-BNK-000001`, etc.) ;
+- les échantillons d'aperçu embarqués dans les artefacts sont **expurgés** : identifiants de carte
+  et de compte, noms, adresses, professions, dates de naissance et soldes sont supprimés ; les
+  dates et coordonnées restantes sont décalées de façon à préserver les variables du modèle ;
+- les secrets, mots de passe et jetons sont filtrés du journal d'audit ;
+- les données brutes (`data/raw/`, ~1,1 Go) ne sont **jamais versionnées** ni copiées dans l'image
+  Docker.
+
+Le journal d'audit est une chaîne de hachés : chaque entrée contient le hash de la précédente. Toute
+modification ou suppression locale est donc détectable via `verify_audit_chain()`.
+
+---
+
+## 📁 Structure
 
 ```
-├── data/
-│   └── Bank_transaction_scenario1.csv   # Jeu de données des transactions bancaires
-│
+.
+├── app.py                     # Routeur Streamlit, sidebar, topbar, RBAC de démonstration
+├── core/
+│   ├── auth.py                # Annuaire, rôles, permissions, navigation
+│   ├── db.py                  # SQLite, schéma, audit chaîné SHA-256, notifications
+│   ├── ml.py                  # Chargement des artefacts, scoring, seuils, explications
+│   ├── seed.py                # Jeu de démonstration généré depuis les artefacts
+│   └── services.py            # Transactions, alertes, investigations, modèles, incidents
+├── ui/
+│   ├── theme.py               # Thème dark/light, composants, sidebar, topbar, graphiques
+│   └── details.py             # Panneau de détail d'une transaction
+├── views/                     # Les 11 pages métier
 ├── model/
-│   ├── preprocessing.py                 # Fonctions de prétraitement partagées (entraînement + app)
-│   ├── train_model.py                   # Script d'entraînement (6 modèles + Isolation Forest)
-│   └── fraud_model.pkl                  # Modèle sérialisé (généré)
-│
-├── utils/
-│   ├── css.py                           # Thème visuel (palette, typographies, composants)
-│   ├── data_io.py                       # Import CSV/Excel + générateur de données synthétiques
-│   └── history.py                       # Historique des prédictions + exports CSV/PDF/Excel
-│
-├── modules/
-│   ├── dashboard.py                     # Page 1 : KPIs & synthèse
-│   ├── data_loader.py                   # Page 2 : import & santé des données
-│   ├── eda.py                           # Pages 4-5 : exploration & visualisations Plotly
-│   ├── ml_training.py                   # Pages 6-7 : comparaison des modèles + Isolation Forest
-│   ├── evaluation.py                    # Pages 8-9 : matrice de confusion, ROC, seuil de décision
-│   ├── prediction.py                    # Pages 10-12 : prédiction temps réel + jauge de risque
-│   └── reporting.py                     # Page 13 : historique & rapports (CSV/PDF/Excel)
-│
-├── app.py                               # Point d'entrée : navigation & orchestration des modules
-├── requirements.txt                     # Dépendances
-├── Dockerfile                           # Image Docker de l'application
-├── docker-compose.yml                   # Lancement simplifié via Docker Compose
-├── .streamlit/config.toml               # Thème natif Streamlit (base sombre, couleurs)
-├── .dockerignore
-├── .gitignore
-└── README.md
+│   ├── sources.py             # Features et splits des 3 sources
+│   ├── train_sources.py       # Entraînement et évaluation (hors runtime)
+│   └── artifacts/             # Modèles sérialisés + résumés JSON (versionnés)
+├── tests/
+│   ├── test_sources.py        # Features, causalité, artefacts
+│   └── test_platform.py       # Persistance, audit, RBAC, cohérence, smoke tests Streamlit
+├── legacy/                    # Anciens scripts conservés pour référence
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+└── .streamlit/config.toml
 ```
 
-## 🎯 Fonctionnalités de l'application
+---
 
-- **🏠 Dashboard** : KPIs (transactions, fraudes, taux, montant total/moyen, clients uniques, modèle
-  actif), tendance temporelle et répartition globale.
-- **📂 Import & données** : upload CSV/Excel, génération d'un jeu de données synthétique pour tester
-  l'app sans fichier réel, diagnostic qualité (lignes, colonnes, mémoire, valeurs manquantes, doublons).
-- **📊 Exploration des données** : filtres globaux (dates, montant, type, statut), répartition des
-  statuts, montants, treemap localisation × type, heatmap de corrélation.
-- **🤖 Entraînement ML** : comparaison de 6 modèles supervisés (Régression Logistique, Arbre de
-  décision, Random Forest, Gradient Boosting, XGBoost, LightGBM) + détection non supervisée
-  complémentaire (Isolation Forest).
-- **📉 Évaluation & seuil** : rapport de classification, matrice de confusion, importance des
-  variables, courbes précision-rappel et ROC, curseur de seuil de décision interactif.
-- **🔮 Prédiction en temps réel** : formulaire de saisie d'une transaction, verdict stylisé,
-  probabilités par classe et **jauge de niveau de risque** (vert/orange/rouge).
-- **🗂️ Historique & rapports** : suivi des prédictions effectuées, filtrage, export **CSV**, **PDF**
-  et **Excel**.
+## 🚀 Démarrage local
 
-## ⚙️ Installation
+### Prérequis
+
+- Python 3.14 (ou version compatible avec les dépendances épinglées)
+- pip
+
+### Installation
 
 ```bash
-# Cloner le projet, puis se placer à la racine
-python -m venv venv
-source venv/bin/activate        # Windows : venv\Scripts\activate
+python -m venv .venv
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+# macOS / Linux
+source .venv/bin/activate
 
 pip install -r requirements.txt
-```
-
-## 🚀 Utilisation
-
-### 1. Entraîner le modèle
-
-Le modèle sérialisé n'est pas versionné (voir `.gitignore`) : il doit être généré une première fois.
-
-```bash
-python model/train_model.py
-```
-
-Ce script :
-1. charge `data/Bank_transaction_scenario1.csv` ;
-2. applique le feature engineering (variables temporelles, montant en log, fréquence client,
-   regroupement des localisations rares) ;
-3. compare **6 modèles supervisés** : Régression Logistique, Arbre de décision, Random Forest,
-   Gradient Boosting, **XGBoost**, **LightGBM** (tous pondérés `balanced` pour compenser la rareté
-   de la classe Fraude) ;
-4. entraîne en complément un modèle **non supervisé (Isolation Forest)**, qui détecte des anomalies
-   statistiques sans jamais utiliser la variable cible — utile pour repérer des schémas de fraude
-   inédits, jamais rencontrés à l'entraînement ;
-5. **sélectionne automatiquement** le modèle supervisé ayant le meilleur rappel sur la classe Fraude,
-   puis l'optimise par `GridSearchCV` (validation croisée à 5 plis, `scoring="recall_macro"`) ;
-6. calibre un seuil de décision optimal (F1) pour la classe *Fraude* ;
-7. sauvegarde le modèle, la comparaison complète des modèles et tous les artefacts nécessaires dans
-   `model/fraud_model.pkl`.
-
-> XGBoost et LightGBM sont optionnels : si l'un des deux n'est pas installé, le script continue avec
-> un avertissement et compare uniquement les modèles disponibles.
-
-### 2. Lancer l'application
-
-```bash
 streamlit run app.py
 ```
 
-L'application s'ouvre automatiquement dans le navigateur (par défaut sur `http://localhost:8501`).
+L'application s'ouvre sur **http://localhost:8501**. La base `data/fraudguard.db` est créée et
+initialisée automatiquement au premier lancement.
 
-## 🐳 Utilisation avec Docker
+### Variables d'environnement
 
-### Construire et lancer avec Docker Compose (recommandé)
+| Variable | Valeur par défaut | Rôle |
+|---|---|---|
+| `FRAUDGUARD_DB` | `data/fraudguard.db` | Emplacement de la base SQLite. |
+
+---
+
+## 🐳 Docker
+
+L'image embarque le code et les modèles **déjà entraînés**. Les CSV bruts sont exclus et aucun
+réentraînement n'est exécuté.
 
 ```bash
 docker compose up --build
 ```
 
-L'application est ensuite accessible sur **http://localhost:8501**.
-
-Le modèle est entraîné automatiquement **pendant la construction de l'image** (voir `Dockerfile`) :
-inutile de lancer `train_model.py` séparément. Pour ré-entraîner (par exemple après avoir modifié
-`data/Bank_transaction_scenario1.csv`), il suffit de reconstruire l'image :
+ou :
 
 ```bash
-docker compose up --build --force-recreate
+docker build -t fraudguard-ai .
+docker run --rm -p 8501:8501 -v fraudguard_data:/app/data fraudguard-ai
 ```
 
-Arrêter le conteneur :
+Application : **http://localhost:8501**.
+
+La base est conservée dans le volume Docker `fraudguard_data`.
+
+---
+
+## 🔁 Réentraînement (optionnel, hors runtime)
+
+Le réentraînement nécessite les jeux bruts dans `data/raw/` :
+
+```
+data/raw/card_banking/creditcard.csv
+data/raw/ecommerce/fraudTrain.csv
+data/raw/ecommerce/fraudTest.csv
+data/raw/mobile_money/paysim dataset.csv
+```
+
+Puis :
 
 ```bash
-docker compose down
+python model/train_sources.py
+# ou un seul canal
+python model/train_sources.py --source card_banking
 ```
 
-### Sans Docker Compose (commandes Docker classiques)
+Le script sélectionne le meilleur candidat sur l'AUC-PR de validation, calibre les seuils F1/F2 sur
+la validation, évalue sur le test et réécrit `model/artifacts/<canal>.pkl` et `.json`.
+
+---
+
+## 🧪 Tests
 
 ```bash
-# Construire l'image
-docker build -t fraud-detection-app .
-
-# Lancer le conteneur
-docker run -p 8501:8501 --name fraud_detection_app fraud-detection-app
-
-# Arrêter / supprimer le conteneur
-docker stop fraud_detection_app
-docker rm fraud_detection_app
+python -m pytest -q
 ```
 
-## 📤 Publier le projet sur GitHub
+La suite couvre :
 
-Depuis la racine du projet :
+- les features des trois sources, l'absence de fuite de label et la causalité de l'historique ;
+- la cohérence des artefacts et des métriques ;
+- la persistance SQLite, l'intégrité de l'audit et l'absence de PII ;
+- les permissions par rôle et les workflows alerte → investigation ;
+- le rendu des 11 pages Streamlit (smoke test `AppTest`).
 
-```bash
-git init
-git add .
-git commit -m "Initial commit - Fraud detection app"
-git branch -M main
-git remote add origin https://github.com/<votre-utilisateur>/<votre-repo>.git
-git push -u origin main
-```
+Validation locale de référence : **15 tests réussis**. Les 11 pages ont également été parcourues
+sous les 5 rôles de démonstration sans exception de rendu.
 
-> `model/fraud_model.pkl` et l'environnement virtuel (`venv/`) sont exclus du dépôt via `.gitignore` —
-> c'est volontaire : le modèle est régénéré à la demande (`python model/train_model.py` en local, ou
-> automatiquement lors du `docker build`). Le fichier de données `data/Bank_transaction_scenario1.csv`
-> reste, lui, versionné.
+---
 
-Pour les mises à jour suivantes :
+## ⚠️ Limites connues
 
-```bash
-git add .
-git commit -m "Description des changements"
-git push
-```
+- PaySim reste un jeu simulé : la performance mobile money (AUC-PR ≈ 0,34) est un plancher réaliste,
+  pas une promesse de production.
+- Le rôle est un sélecteur de démonstration : cette application n'est pas destinée à être exposée
+  telle quelle sur Internet sans un vrai contrôle d'accès.
+- La base SQLite convient à une démo mono-instance ; une production multi-utilisateurs nécessiterait
+  PostgreSQL et une gestion de concurrence adaptée.
+- La dérive est détectée par test KS ; aucun réentraînement automatique n'est déclenché.
 
+---
 
-Le fichier CSV utilise le **point-virgule** (`;`) comme séparateur et doit contenir au minimum les
-colonnes suivantes :
+## 📌 Remarques
 
-| Colonne | Description |
-|---|---|
-| `ID Clients` | Identifiant du client |
-| `Numero de compte` | Numéro de compte bancaire |
-| `Identifiant operation` | Identifiant unique de la transaction |
-| `Type de transaction` | ATM / Paiement en ligne / Paiement électronique |
-| `Status operation` | Validé / Echoué / En attente |
-| `Localisation` | Ville de la transaction |
-| `Date` | Date et heure de la transaction |
-| `Montant` | Montant de la transaction |
-| `Target` | Normal / Suspect / Fraude (variable cible) |
-
-## 🔧 Notes techniques
-
-- Le module `model/preprocessing.py` centralise toute la logique de transformation des données
-  (variables temporelles, log du montant, regroupement des localisations, encodage one-hot) afin de
-  garantir qu'une nouvelle transaction saisie dans l'application soit traitée exactement de la même
-  façon que les données d'entraînement.
-- La classe **Fraude** étant fortement minoritaire (~3,7% des transactions), tous les modèles
-  supervisés sont entraînés avec une pondération `balanced` des échantillons (via
-  `compute_sample_weight`, compatible avec tous les modèles y compris ceux sans paramètre
-  `class_weight` natif comme XGBoost), et le seuil de décision par défaut (0,5) est recalibré vers un
-  seuil optimisant le F1-score sur cette classe.
-- **Isolation Forest** est entraîné séparément, sans jamais utiliser la variable cible : c'est un
-  modèle purement non supervisé qui repère des transactions statistiquement atypiques. Ses
-  performances sont généralement inférieures à celles des modèles supervisés sur ce jeu de données
-  (la fraude n'y est pas uniquement une anomalie statistique), mais il reste pertinent en pratique
-  pour détecter des schémas de fraude nouveaux, absents des données d'entraînement.
-- Pour ré-entraîner le modèle avec de nouvelles données, il suffit de remplacer
-  `data/Bank_transaction_scenario1.csv` et de relancer `python model/train_model.py`.
-
-## 📌 Pistes d'amélioration possibles
-
-- Rééquilibrage supplémentaire de la classe Fraude (SMOTE).
-- Autres modèles d'anomalie non supervisés (One-Class SVM, Local Outlier Factor, autoencodeur).
-- Variables comportementales enrichies par client (montant moyen historique, écarts au comportement
-  habituel, vélocité des transactions).
-- Ré-entraînement automatique planifié (pipeline MLOps).
+- Les anciens scripts du pipeline 3 classes et de l'ancienne interface sont conservés dans
+  `legacy/` pour référence.
+- Les données brutes ne font pas partie du dépôt. Le clone GitHub fonctionne donc immédiatement avec
+  les artefacts versionnés.
+- Dépôt : `https://github.com/yvesperlyngabo/Detection_fraude_bancaire`

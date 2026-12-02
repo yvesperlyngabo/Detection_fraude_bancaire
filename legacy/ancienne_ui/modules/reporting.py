@@ -9,7 +9,7 @@ from utils.history import generer_excel_historique, generer_pdf_historique, vide
 def render(history_path: str):
     render_hero(
         "🗂️", "Journal d'activité", "Historique des prédictions & rapports",
-        "Transactions analysées via la page *Prédiction en temps réel*.",
+        "Transactions analysées via la page *Prédiction*.",
     )
     st.caption(
         "⚠️ Cet historique est conservé sur le disque de l'application tant qu'elle n'est pas "
@@ -22,7 +22,7 @@ def render(history_path: str):
     if not historique:
         st.info(
             "Aucune prédiction enregistrée pour l'instant. Rendez-vous sur la page "
-            "*🔮 Prédiction en temps réel* pour analyser une première transaction."
+            "*🔮 Prédiction* pour analyser une première transaction."
         )
         return
 
@@ -32,7 +32,7 @@ def render(history_path: str):
     col1.metric("Prédictions enregistrées", len(df_hist))
     col2.metric("Dont Fraude détectée", int((df_hist["Statut prédit"] == "Fraude").sum()))
     montant_total = df_hist["Montant"].sum()
-    col3.metric("Montant total analysé", f"{montant_total:,.0f} FCFA".replace(",", " "))
+    col3.metric("Montant total analysé", f"{montant_total:,.0f}".replace(",", " "))
 
     statuts_dispo = sorted(df_hist["Statut prédit"].unique())
     filtre_statut = st.multiselect("Filtrer par statut prédit", statuts_dispo, default=statuts_dispo)
@@ -48,7 +48,7 @@ def render(history_path: str):
     resume = {
         "Prédictions enregistrées": len(df_filtre),
         "Dont Fraude détectée": int((df_filtre["Statut prédit"] == "Fraude").sum()),
-        "Montant total analysé (FCFA)": round(float(df_filtre["Montant"].sum()), 2),
+        "Montant total analysé": round(float(df_filtre["Montant"].sum()), 2),
         "Généré le": pd.Timestamp.now().strftime("%d/%m/%Y à %H:%M"),
     }
 
