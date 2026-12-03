@@ -9,8 +9,22 @@ __pycache__/
 *.pyo
 *.egg-info/
 
+# Jeux de données bruts : volumineux (~1,1 Go), non versionnables sur GitHub.
+# Ils doivent être présents localement pour réentraîner les modèles.
+data/raw/
+
 # Historique des prédictions généré par l'application
 data/predictions_history.csv
+
+# Base SQLite locale (jamais versionnée)
+data/fraudguard.db
+data/fraudguard.db-*
+*.db-wal
+*.db-shm
+
+# Ancien pipeline 3 classes (supprimé)
+model/fraud_model.pkl
+model/cv_results*.csv
 
 # Jupyter
 .ipynb_checkpoints/

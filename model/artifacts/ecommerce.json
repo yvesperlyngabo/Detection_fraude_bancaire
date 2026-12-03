@@ -1,0 +1,38 @@
+{
+  "source": "ecommerce",
+  "model_nom": "HistGradientBoosting",
+  "best_threshold_f1": 0.9237970109364667,
+  "metriques_test": {
+    "seuil": 0.923797,
+    "auc_pr": 0.8853,
+    "rappel": 0.772,
+    "precision": 0.8827,
+    "f1": 0.8237,
+    "alertes": 1876,
+    "fraudes": 2145,
+    "n": 555719
+  },
+  "comparaison_modeles": [
+    {
+      "Modèle": "HistGradientBoosting",
+      "AUC-PR val": 0.931,
+      "rappel": 0.9682,
+      "precision": 0.4527,
+      "f1": 0.617
+    },
+    {
+      "Modèle": "LightGBM",
+      "AUC-PR val": 0.9067,
+      "rappel": 0.9126,
+      "precision": 0.6008,
+      "f1": 0.7246
+    },
+    {
+      "Modèle": "XGBoost",
+      "AUC-PR val": 0.9276,
+      "rappel": 0.9435,
+      "precision": 0.5626,
+      "f1": 0.7049
+    }
+  ]
+}

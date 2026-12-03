@@ -9,8 +9,16 @@ __pycache__/
 *.pyo
 *.egg-info/
 
-# Modèle : régénéré à l'intérieur de l'image lors du build
-model/fraud_model.pkl
+# Jeux de données bruts : trop volumineux pour l'image, et inutiles au runtime
+# (l'app lit l'échantillon d'aperçu stocké dans les artefacts).
+data/raw/
+
+# Base locale et fichiers temporaires
+data/fraudguard.db
+data/fraudguard.db-*
+data/predictions_history.csv
+*.db-wal
+*.db-shm
 
 # Git / éditeurs / OS
 .git/
@@ -27,3 +35,6 @@ Thumbs.db
 # Divers
 *.zip
 README.md
+RAPPORT.md
+legacy/
+tests/

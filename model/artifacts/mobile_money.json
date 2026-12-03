@@ -1,0 +1,38 @@
+{
+  "source": "mobile_money",
+  "model_nom": "XGBoost",
+  "best_threshold_f1": 0.9885203242301941,
+  "metriques_test": {
+    "seuil": 0.98852,
+    "auc_pr": 0.3433,
+    "rappel": 0.3759,
+    "precision": 0.4396,
+    "f1": 0.4053,
+    "alertes": 3817,
+    "fraudes": 4464,
+    "n": 1580777
+  },
+  "comparaison_modeles": [
+    {
+      "Modèle": "HistGradientBoosting",
+      "AUC-PR val": 0.2617,
+      "rappel": 0.8471,
+      "precision": 0.0042,
+      "f1": 0.0084
+    },
+    {
+      "Modèle": "LightGBM",
+      "AUC-PR val": 0.0016,
+      "rappel": 0.7428,
+      "precision": 0.0019,
+      "f1": 0.0038
+    },
+    {
+      "Modèle": "XGBoost",
+      "AUC-PR val": 0.3617,
+      "rappel": 0.7824,
+      "precision": 0.004,
+      "f1": 0.008
+    }
+  ]
+}

@@ -1,8 +1,15 @@
 services:
-  fraud-app:
+  fraudguard:
     build: .
-    image: fraud-detection-app:latest
-    container_name: fraud_detection_app
+    image: fraudguard-ai:latest
+    container_name: fraudguard_ai
     ports:
       - "8501:8501"
+    environment:
+      FRAUDGUARD_DB: /app/data/fraudguard.db
+    volumes:
+      - fraudguard_data:/app/data
     restart: unless-stopped
+
+volumes:
+  fraudguard_data:

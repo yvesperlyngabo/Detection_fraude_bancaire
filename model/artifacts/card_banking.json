@@ -1,0 +1,38 @@
+{
+  "source": "card_banking",
+  "model_nom": "XGBoost",
+  "best_threshold_f1": 0.8719791173934937,
+  "metriques_test": {
+    "seuil": 0.871979,
+    "auc_pr": 0.7642,
+    "rappel": 0.7308,
+    "precision": 0.8636,
+    "f1": 0.7917,
+    "alertes": 44,
+    "fraudes": 52,
+    "n": 42722
+  },
+  "comparaison_modeles": [
+    {
+      "Modèle": "HistGradientBoosting",
+      "AUC-PR val": 0.8014,
+      "rappel": 0.8036,
+      "precision": 0.3982,
+      "f1": 0.5325
+    },
+    {
+      "Modèle": "LightGBM",
+      "AUC-PR val": 0.0363,
+      "rappel": 0.8214,
+      "precision": 0.0439,
+      "f1": 0.0833
+    },
+    {
+      "Modèle": "XGBoost",
+      "AUC-PR val": 0.8492,
+      "rappel": 0.7679,
+      "precision": 0.9149,
+      "f1": 0.835
+    }
+  ]
+}
