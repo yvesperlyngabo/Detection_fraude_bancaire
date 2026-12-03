@@ -1,7 +1,7 @@
 # Rapport de livraison — FraudGuard AI
 
 **Projet :** plateforme de détection de fraude financière et de supervision SOC  
-- **Version :** 2.0.0
+- **Version :** 2.1.0
 - **Date :** 3 décembre 2026
 - **Dépôt cible :** `https://github.com/yvesperlyngabo/Detection_fraude_bancaire`
 
@@ -12,7 +12,8 @@
 FraudGuard AI est une application métier complète destinée à illustrer le fonctionnement d'une
 plateforme fintech de détection de fraude :
 
-- supervision des transactions sur trois canaux ;
+- supervision des transactions sur quatre canaux, dont un canal bancaire évalué sur des clients
+  jamais vus à l'entraînement ;
 - scoring par des modèles supervisés réellement entraînés ;
 - transformation des scores en alertes priorisées ;
 - investigations humaines avec classification finale ;
@@ -36,12 +37,12 @@ pages privées exigent une session authentifiée et sont filtrées par les permi
 
 | # | Page | Fonctions principales |
 |---:|---|---|
-| 1 | Tableau de bord | KPI, évolution quotidienne, répartition des risques, décisions par canal, dernières alertes, activité d'audit. |
+| 1 | Tableau de bord | KPI, performance sur clients jamais vus, entonnoir de détection, activité hebdomadaire, file d'alertes priorisée, évolution quotidienne, répartition des risques, décisions par canal, dernières alertes et activité d'audit. |
 | 2 | Transactions | Filtres avancés, recherche, tri, pagination serveur, détail explicable, exports CSV/PDF filtrés, import CSV idempotent et historique des lots. |
-| 3 | Détection des fraudes | Scoring manuel par canal, jauge, niveau, décision, signaux contributifs et explication. |
+| 3 | Détection des fraudes | Scoring manuel par canal, modes client connu / nouveau client, probabilité réelle, jauge logarithmique, niveau et décision, SHAP top 8, signaux contributifs et explication. |
 | 4 | Alertes | File priorisée, filtres, tri, pagination serveur, fiche, attribution, notes, historique, vues sauvegardées, exports et création d'investigation. |
 | 5 | Investigations | Affectation, notes, statut, classification finale, confirmation, historique, filtres, tri, pagination et exports. |
-| 6 | Modèles ML | Cartes par canal, métriques, seuils, intégrité SHA-256, activation contrôlée, candidats expérimentaux. |
+| 6 | Modèles ML | Cartes par canal, métriques, validation croisée par client 5 × 2, courbe précision-rappel avec seuil ajustable, seuils, intégrité SHA-256, activation contrôlée, candidats expérimentaux. |
 | 7 | Surveillance | État des modèles, test KS de dérive, distribution production/référence, contrôle des artefacts. |
 | 8 | Utilisateurs | Création de comptes, rôles, activation, MFA, réinitialisation de mot de passe, charge par enquêteur, audit. |
 | 9 | Audit | Chaîne SHA-256, vérification, filtres, acteurs, actions et empreintes tronquées. |
@@ -102,7 +103,7 @@ ui/theme.py            Thème, composants HTML/CSS, graphiques Plotly
 ui/components.py       Pagination, exports, vues sauvegardées, refus d'accès
 ui/details.py          Panneau de détail transaction
 views/*.py             Landing, login/MFA et 11 pages métier
-model/sources.py       Features et splits des 3 sources
+model/sources.py       Features et splits des 4 sources
 model/train_sources.py Entraînement hors runtime
 model/artifacts/*.pkl  Modèles sérialisés + échantillon d'aperçu
 model/artifacts/*.json Métriques et comparaison des candidats
@@ -145,14 +146,20 @@ n'expose aucune donnée.
 | Card Banking | Credit Card Fraud Detection | Temporel 70 / 15 / 15 | XGBoost |
 | E-commerce | IEEE Fraud Detection | Train 2019 → validation 2020-06, test 2020-06 → 2020-12 | HistGradientBoosting |
 | Mobile Money | PaySim | Temporel par `step` | XGBoost |
+| Bank Transaction | Transactions bancaires Sénégal (`Bank_transaction.csv`) | Groupé par client 70 / 15 / 15 — clients de test jamais vus | LightGBM |
 
-- Cible binaire : `1 = fraude`.
+- Cible binaire : `1 = fraude`. Pour le canal bancaire, `Target == "Fraude"` → 1 et
+  `Normal` / `Suspect` → 0.
 - Métrique de sélection : **Average Precision (AUC-PR)**, adaptée au fort déséquilibre.
 - Seuils `F1` et `F2` calibrés sur la validation, jamais sur le test.
+- Validation croisée répétée 5 × 2 (`StratifiedGroupKFold`) par client pour le canal bancaire,
+  stockée dans l'artefact afin d'éviter tout recalcul au runtime.
 - Pondération des classes pour les modèles concernés.
 - Aucune fuite de label : `isFlaggedFraud` exclu, soldes PaySim exclus.
 - Variables e-commerce personnelles non utilisées comme features ; `dob` sert uniquement au calcul
   de l'âge et `cc_num` à un compteur causal.
+- Canal bancaire : identifiants client, compte et opération exclus des features ; compteurs calculés
+  sur l'historique strictement antérieur.
 
 ### 4.2 Résultats de test
 
@@ -161,9 +168,15 @@ n'expose aucune donnée.
 | Card Banking | 0,764 | 0,731 | 0,864 | 0,792 | 0,872 |
 | E-commerce | 0,885 | 0,772 | 0,883 | 0,824 | 0,924 |
 | Mobile Money | 0,343 | 0,376 | 0,440 | 0,405 | 0,989 |
+| Bank Transaction | 0,111 | 0,176 | 0,077 | 0,107 | 0,0071 |
 
 Le mobile money reste limité par la pauvreté des variables comportementales de PaySim après retrait
 des soldes. Ce résultat est conservé tel quel pour rester honnête sur la performance réelle.
+
+Le canal bancaire est évalué sur **17 fraudes seulement** dans le test (808 transactions), ce qui
+rend les écarts très incertains. La validation croisée répétée par client fournit une estimation
+plus stable (AUC-PR moyenne ≈ 0,24–0,28 selon le modèle) et c'est la référence mise en avant dans
+l'écran d'évaluation.
 
 ### 4.3 Score de risque
 
@@ -176,14 +189,19 @@ Le score 0-100 est une projection par morceaux du rang percentile de la probabil
 | `75 – 90` | `HIGH` | `REVIEW` |
 | `≥ 90` | `CRITICAL` | `BLOCK` |
 
-La projection garantit la cohérence entre score, niveau et décision. L'interface rappelle
-explicitement que le score est un **indice relatif au canal**, pas une probabilité de fraude.
+La projection garantit la cohérence entre score, niveau et décision. Dans la page Détection, le
+niveau affiché est dérivé directement de la probabilité et des seuils (`≥ F1` → `HIGH`, `≥ F2` →
+`MEDIUM`, sinon `LOW`), tandis que le score 0-100 reste un **indice relatif au canal**. La
+probabilité calibrée est affichée en pourcentage dans une jauge logarithmique ; elle ne constitue
+pas une fraude confirmée.
 
 ### 4.4 Explicabilité
 
 - Importance globale des variables (native ou permutation pour HistGradientBoosting).
 - Écart au comportement de référence du canal.
 - Top 5 des signaux contributifs avec poids relatif.
+- Attribution SHAP par transaction (`TreeExplainer`, top 5–8) en log-odds, avec repli sur
+  l'importance native si `shap` est absent ou le modèle non supporté.
 - Explication textuelle adaptée à la décision.
 - Aucune décision automatique : l'analyste reste décisionnaire.
 
@@ -323,13 +341,15 @@ docker compose up --build
 ### 8.1 Tests automatisés
 
 ```text
-24 passed
+27 passed
 ```
 
 Couverture :
 
 - features et absence de fuite de label ;
-- causalité de l'historique client ;
+- causalité de l'historique client, y compris le canal bancaire (historique strictement antérieur,
+  nouveau client neutre) ;
+- split groupé par client et validation croisée 5 × 2 ;
 - cohérence des artefacts et métriques ;
 - absence de colonnes personnelles dans les échantillons d'aperçu des artefacts ;
 - seed, volumes et chaîne d'audit ;
@@ -341,7 +361,8 @@ Couverture :
 - pagination serveur, exports CSV/PDF, vues sauvegardées et recherche globale ;
 - import CSV idempotent, rejets et colonnes manquantes ;
 - workflow alerte → investigation → classification ;
-- smoke test Streamlit des 11 pages en session administrateur.
+- smoke test Streamlit des 11 pages en session administrateur, y compris les nouvelles sections
+  d'évaluation et les modes de prédiction.
 
 ### 8.2 Validation de l'interface
 
@@ -352,7 +373,7 @@ Le smoke test `streamlit.testing.v1.AppTest` ouvre une session administrateur va
 ### 8.3 Intégrité
 
 - Chaîne d'audit vérifiée : valide.
-- Trois artefacts modèles : SHA-256 conformes.
+- Quatre artefacts modèles : SHA-256 conformes.
 - Aucun réentraînement au démarrage.
 - Aucun fichier brut nécessaire au runtime.
 
@@ -394,7 +415,8 @@ la machine d'exécution.
    l'application ; aucun fournisseur SMTP n'est branché.
 4. **Base de données** : migrer SQLite vers PostgreSQL pour un déploiement multi-instance.
 5. **MLOps** : planifier un réentraînement manuel revu et validé, avec un suivi de drift plus riche.
-6. **Explicabilité** : ajouter SHAP par transaction pour une attribution encore plus précise.
+6. **Canal bancaire** : 198 fraudes seulement, dont 17 dans le test ; enrichir l'historique
+   (vélocité, marchand, appareil) et collecter davantage de labels avant d'industrialiser.
 7. **Connecteurs** : ingestion temps réel via API/Kafka à la place de l'import CSV.
 8. **Observabilité** : métriques Prometheus, logs centralisés et alerting SOC.
 
@@ -403,7 +425,7 @@ la machine d'exécution.
 ## 11. Conclusion
 
 FraudGuard AI fournit une base complète, cohérente et démontrable pour un projet de détection de
-fraude financière : trois modèles réels, une expérience métier aboutie, une authentification solide
+fraude financière : quatre modèles réels, une expérience métier aboutie, une authentification solide
 avec MFA, une gouvernance ML visible, un audit inviolable, des exports maîtrisés, une recherche
 globale et un import CSV idempotent. Les six limitations de la revue précédente sont corrigées et
 couvertes par la suite de tests.

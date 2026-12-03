@@ -1,8 +1,8 @@
 """Moteur ML : chargement des artefacts, scoring, niveaux de risque et explications.
 
-Le « score de risque » (0-100) est un **rang percentile** calculé sur la distribution
-de référence du modèle. Ce n'est PAS une probabilité de fraude : la probabilité interne
-reste utilisée pour appliquer les seuils calibrés, mais l'interface n'affiche que le score.
+L'interface affiche désormais la **probabilité de fraude** calibrée par le modèle, en
+complément d'un indice de risque (0-100) qui reste un rang percentile relatif au canal.
+Les décisions (BLOCK/REVIEW/ACCEPT) reposent sur les seuils F1/F2 calibrés sur validation.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from functools import lru_cache
 import joblib
 import numpy as np
 import pandas as pd
+import streamlit as st
 
 from model import sources
 
@@ -42,6 +43,16 @@ CHANNELS = {
         "required": ["trans_date_trans_time", "merchant", "category", "amt", "dob",
                      "city_pop", "lat", "long", "merch_lat", "merch_long", "unix_time"],
     },
+    "bank_transaction": {
+        "label": "Bank Transaction (SN)",
+        "short": "SNB",
+        "description": "Transactions bancaires sénégalaises — type, statut, localisation, "
+                       "montant et historique causal du client.",
+        "amount_col": "Montant",
+        "currency": "FCFA",
+        "required": ["ID Clients", "Type de transaction", "Status operation",
+                     "Localisation", "Date", "Montant"],
+    },
 }
 
 RISK_ORDER = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
@@ -64,8 +75,31 @@ FEATURE_LABELS = {
     "distance_km": "Distance client / marchand",
     "city_pop_log": "Population de la ville",
     "nb_trans_avant": "Transactions antérieures du client",
+    "nb_trans_passees": "Transactions antérieures du client",
+    "nb_trans_7j": "Transactions sur les 7 derniers jours",
+    "log_montant_moyen_7j": "Montant habituel sur 7 jours (log)",
+    "ecart_log_montant_7j": "Écart au montant habituel (7 jours)",
     "log_seconds_depuis": "Délai depuis la transaction précédente",
 }
+
+
+def feature_label(col: str) -> str:
+    label = FEATURE_LABELS.get(col)
+    if label is not None:
+        return label
+    if col.startswith("categorie_"):
+        return "Catégorie : " + col.replace("categorie_", "").replace("_", " ")
+    if col.startswith("marchand_"):
+        return "Marchand : " + col.replace("marchand_", "").replace("_", " ")
+    if col.startswith("type_"):
+        return "Type d'opération : " + col.replace("type_", "").replace("_", " ")
+    if col.startswith("statut_"):
+        return "Statut d'opération : " + col.replace("statut_", "").replace("_", " ")
+    if col.startswith("loc_"):
+        return "Localisation : " + col.replace("loc_", "").replace("_", " ")
+    if col.startswith("V") and col[1:].isdigit():
+        return f"Composante PCA {col}"
+    return col
 
 
 @lru_cache(maxsize=8)
@@ -143,6 +177,21 @@ def risk_level(channel: str, score: float) -> str:
     return "CRITICAL"
 
 
+def risk_level_from_probability(channel: str, proba: float) -> str:
+    """Niveau de risque dérivé des seuils calibrés (règle documentée dans l'UI).
+
+    proba >= seuil F1  -> HIGH (blocage recommandé)
+    proba >= seuil F2  -> MEDIUM (revue recommandée)
+    sinon              -> LOW (acceptation)
+    """
+    p_f1, p_f2 = thresholds(channel)
+    if proba >= p_f1:
+        return "HIGH"
+    if proba >= p_f2:
+        return "MEDIUM"
+    return "LOW"
+
+
 def score_from_probability(channel: str, proba: float | np.ndarray) -> np.ndarray:
     """Projette une probabilité interne sur une échelle de risque lisible 0-100.
 
@@ -178,9 +227,14 @@ def decision_for(channel: str, proba: float) -> str:
 
 def probability(channel: str, features: pd.DataFrame) -> np.ndarray:
     art = load_artifact(channel)
+    model = art["model"]
     X = features.reindex(columns=art["feature_columns"], fill_value=0).to_numpy(np.float32)
-    p = art["model"].predict_proba(X)
-    classes = list(art["model"].classes_)
+    # LightGBM conserve les noms de colonnes vus à l'entraînement (Column_0, ...) :
+    # fournir un DataFrame nommé évite l'avertissement sklearn sans changer le résultat.
+    names = getattr(model, "feature_names_in_", None)
+    payload = pd.DataFrame(X, columns=list(names)) if names is not None else X
+    p = model.predict_proba(payload)
+    classes = list(model.classes_)
     return p[:, classes.index(1)] if 1 in classes else p[:, -1]
 
 
@@ -258,18 +312,7 @@ def explain(channel: str, features: dict, decision: str | None = None,
     signals = []
     for idx in order:
         col = cols[idx]
-        label = FEATURE_LABELS.get(col)
-        if label is None:
-            if col.startswith("categorie_"):
-                label = "Catégorie : " + col.replace("categorie_", "").replace("_", " ")
-            elif col.startswith("marchand_"):
-                label = "Marchand : " + col.replace("marchand_", "").replace("_", " ")
-            elif col.startswith("type_"):
-                label = "Type d'opération : " + col.replace("type_", "")
-            elif col.startswith("V"):
-                label = f"Composante PCA {col}"
-            else:
-                label = col
+        label = feature_label(col)
         val = values[idx]
         direction = "au-dessus" if val > med[idx] else "en dessous"
         signals.append({
@@ -292,7 +335,7 @@ def build_explanation(channel: str, signals: list[dict], decision: str | None = 
     }.get(decision or "", "Le moteur a évalué la transaction.")
     return (
         f"{intro} Les principaux signaux sont : {top}. "
-        "Le score est un indice de risque relatif au canal, pas une probabilité de fraude ; "
+        "La probabilité affichée estime le risque de fraude pour cette transaction ; "
         "toute décision de blocage définitive doit être confirmée par un analyste."
     )
 
@@ -318,3 +361,125 @@ def model_metadata(channel: str) -> dict:
         "protocole": art["protocole"],
         "n_test": int(art["metriques_test"]["n"]),
     }
+
+
+# ---------------------------------------------------------------------------
+# Évaluation (courbes, CV, contexte clients jamais vus)
+# ---------------------------------------------------------------------------
+def eval_dataframe(channel: str) -> pd.DataFrame:
+    """Échantillon d'évaluation : y réel, probabilité, et contexte si disponible."""
+    art = load_artifact(channel)
+    rows = art.get("eval_rows")
+    if rows is not None:
+        frame = rows.copy()
+        if "proba" not in frame.columns:
+            frame["proba"] = np.asarray(art["eval_proba"], dtype=float)
+        if "y" not in frame.columns:
+            frame["y"] = np.asarray(art["eval_y"], dtype=int)
+        return frame
+    return pd.DataFrame({
+        "y": np.asarray(art["eval_y"], dtype=int),
+        "proba": np.asarray(art["eval_proba"], dtype=float),
+    })
+
+
+def eval_meta(channel: str) -> dict:
+    art = load_artifact(channel)
+    meta = dict(art.get("eval_meta") or {})
+    y = np.asarray(art.get("eval_y", []), dtype=int)
+    meta.setdefault("n", int(len(y)))
+    meta.setdefault("n_fraudes", int((y == 1).sum()))
+    meta.setdefault("prevalence", float((y == 1).mean()) if len(y) else 0.0)
+    meta.setdefault("grouped", False)
+    return meta
+
+
+def cv_results_frame(channel: str) -> pd.DataFrame:
+    return pd.DataFrame(load_artifact(channel).get("cv_results") or [])
+
+
+@lru_cache(maxsize=8)
+def _tree_explainer(channel: str):
+    import shap
+
+    return shap.TreeExplainer(load_artifact(channel)["model"])
+
+
+@lru_cache(maxsize=8)
+def _permutation_explainer(channel: str):
+    import shap
+
+    art = load_artifact(channel)
+    return shap.Explainer(
+        art["model"].predict_proba, art["shap_background"], algorithm="permutation"
+    )
+
+
+@st.cache_resource(show_spinner=False)
+def cached_artifact(channel: str) -> dict:
+    """Artefact mis en cache pour la session Streamlit (modèle + métadonnées)."""
+    return load_artifact(channel)
+
+
+@st.cache_resource(show_spinner=False)
+def cached_explainer(channel: str):
+    """Explainer SHAP mis en cache : évite de reconstruire l'arbre à chaque clic."""
+    return _tree_explainer(channel)
+
+
+def shap_explain(channel: str, features: dict, top_n: int = 8):
+    """Contributions SHAP pour une transaction.
+
+    Retourne (payload, erreur) :
+      - payload = {"base_value": float, "contributions": [...]} ;
+      - erreur = None, "absent" (shap non installé) ou "unsupported" (modèle non géré).
+    L'appelant affiche un message clair et retombe sur les signaux globaux.
+    """
+    try:
+        import shap  # noqa: F401
+    except Exception:
+        return None, "absent"
+
+    art = load_artifact(channel)
+    cols = list(art["feature_columns"])
+    values = np.array(
+        [float(features.get(c, 0.0)) for c in cols], dtype=float
+    ).reshape(1, -1)
+
+    explainer = None
+    shap_values = None
+    try:
+        explainer = cached_explainer(channel)
+        shap_values = explainer.shap_values(values)
+    except Exception:
+        if art.get("shap_background") is None:
+            return None, "unsupported"
+        try:
+            explainer = _permutation_explainer(channel)
+            shap_values = explainer(values).values
+        except Exception:
+            return None, "unsupported"
+
+    if isinstance(shap_values, list):
+        shap_values = shap_values[-1] if len(shap_values) > 1 else shap_values[0]
+    matrix = np.asarray(shap_values, dtype=float)
+    if matrix.ndim == 3:
+        matrix = matrix[..., -1]
+    if matrix.ndim == 1:
+        matrix = matrix.reshape(1, -1)
+    row = matrix[0]
+
+    base = getattr(explainer, "expected_value", 0.0)
+    if isinstance(base, (list, tuple, np.ndarray)):
+        base = float(np.asarray(base, dtype=float).ravel()[-1])
+    else:
+        base = float(base)
+
+    order = np.argsort(-np.abs(row))[:top_n]
+    contributions = [{
+        "feature": cols[i],
+        "signal": feature_label(cols[i]),
+        "value": round(float(values[0, i]), 4),
+        "contribution": round(float(row[i]), 6),
+    } for i in order]
+    return {"base_value": base, "contributions": contributions}, None

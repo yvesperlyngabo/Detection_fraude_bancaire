@@ -620,6 +620,64 @@ def gauge(score: float, channel: str, height: int = 260) -> go.Figure:
     return fig
 
 
+def log_gauge(probability: float, channel: str, height: int = 260) -> go.Figure:
+    """Jauge sur une échelle logarithmique, avec la probabilité réelle au centre.
+
+    Plotly ne propose pas d'axe logarithmique pour les jauges : on positionne la
+    valeur sur une échelle log10 normalisée 0-100, puis on affiche la probabilité
+    réelle en annotation centrale. Les petites probabilités restent ainsi lisibles.
+    """
+    p = palette()
+    plancher = 1e-5
+    echelle = np.log10(1 / plancher)
+
+    def position(valeur: float) -> float:
+        return float(
+            (np.log10(max(float(valeur), plancher)) - np.log10(plancher)) / echelle * 100
+        )
+
+    p_f1, p_f2 = ml.thresholds(channel)
+    valeur = position(probability)
+    q_f1, q_f2 = position(p_f1), position(p_f2)
+    niveau = ml.risk_level_from_probability(channel, probability)
+    ticks = [1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0]
+    libelles = ["0,001 %", "0,01 %", "0,1 %", "1 %", "10 %", "100 %"]
+
+    fig = go.Figure(go.Indicator(
+        mode="gauge",
+        value=valeur,
+        gauge={
+            "axis": {
+                "range": [0, 100], "tickwidth": 1, "tickcolor": p["muted"],
+                "tickfont": {"size": 10},
+                "tickvals": [position(t) for t in ticks], "ticktext": libelles,
+            },
+            "bar": {"color": ml.RISK_COLORS[niveau], "thickness": 0.32},
+            "bgcolor": "rgba(0,0,0,0)", "borderwidth": 0,
+            "steps": [
+                {"range": [0, q_f2], "color": "rgba(34,197,94,.18)"},
+                {"range": [q_f2, q_f1], "color": "rgba(245,158,11,.18)"},
+                {"range": [q_f1, 100], "color": "rgba(239,68,68,.18)"},
+            ],
+            "threshold": {"line": {"color": p["text"], "width": 2}, "thickness": 0.8,
+                          "value": q_f1},
+        },
+    ))
+    fig.add_annotation(
+        text=(
+            f"<b>{probability * 100:.2f} %</b><br>"
+            f"<span style='font-size:10px'>probabilité de fraude</span>"
+        ),
+        x=0.5, y=0.28, xref="paper", yref="paper", showarrow=False,
+        font=dict(size=24, color=p["text"]),
+    )
+    fig.update_layout(
+        height=height, margin=dict(l=20, r=20, t=40, b=4),
+        paper_bgcolor="rgba(0,0,0,0)", font={"color": p["text"]},
+    )
+    return fig
+
+
 def score_bar(score: float, channel: str) -> None:
     level = ml.risk_level(channel, score)
     color = ml.RISK_COLORS[level]

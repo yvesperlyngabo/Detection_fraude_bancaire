@@ -23,8 +23,12 @@ PREVIEW_KEYS = {
     "card_banking": ["Time", "Amount"],
     "mobile_money": ["step", "type", "amount"],
     "ecommerce": ["trans_date_trans_time", "category", "merchant", "amt", "city_pop"],
+    "bank_transaction": ["Type de transaction", "Montant", "Localisation"],
 }
-TARGET_COLUMNS = {"card_banking": "Class", "mobile_money": "isFraud", "ecommerce": "is_fraud"}
+TARGET_COLUMNS = {
+    "card_banking": "Class", "mobile_money": "isFraud",
+    "ecommerce": "is_fraud", "bank_transaction": "Target",
+}
 
 
 def _candidate_rows(channel: str, n: int) -> pd.DataFrame:
@@ -41,7 +45,7 @@ def _candidate_rows(channel: str, n: int) -> pd.DataFrame:
         values = rows[col].astype(float)
         if col in ("Time", "unix_time"):
             rows[col] = values + rng.normal(0, 86_400 * 2.5, len(rows))
-        elif col in ("Amount", "amt", "amount"):
+        elif col in ("Amount", "amt", "amount", "Montant"):
             base = np.maximum(values.to_numpy(float), 1.0)
             rows[col] = np.exp(rng.normal(np.log(base), 1.15))
         elif col == "step":
