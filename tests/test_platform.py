@@ -48,7 +48,7 @@ class TestPlatform(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_seed_volumes_and_audit(self):
         self.assertGreaterEqual(db.scalar("SELECT COUNT(*) FROM users"), 3)
-        self.assertEqual(db.scalar("SELECT COUNT(*) FROM models"), 3)
+        self.assertEqual(db.scalar("SELECT COUNT(*) FROM models"), len(ml.CHANNELS))
         self.assertGreater(db.scalar("SELECT COUNT(*) FROM transactions"), 300)
         self.assertGreater(db.scalar("SELECT COUNT(*) FROM alerts"), 20)
         self.assertGreaterEqual(db.scalar("SELECT COUNT(*) FROM investigations"), 8)

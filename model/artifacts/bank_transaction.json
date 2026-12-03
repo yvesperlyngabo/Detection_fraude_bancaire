@@ -1,0 +1,66 @@
+{
+  "source": "bank_transaction",
+  "model_nom": "LightGBM",
+  "best_threshold_f1": 0.007093709700883227,
+  "metriques_test": {
+    "seuil": 0.007094,
+    "auc_pr": 0.1105,
+    "rappel": 0.1765,
+    "precision": 0.0769,
+    "f1": 0.1071,
+    "alertes": 39,
+    "fraudes": 17,
+    "n": 808
+  },
+  "metriques_clients_test": {
+    "seuil": 0.007094,
+    "auc_pr": 0.1105,
+    "rappel": 0.1765,
+    "precision": 0.0769,
+    "f1": 0.1071,
+    "alertes": 39,
+    "fraudes": 17,
+    "n": 808
+  },
+  "comparaison_modeles": [
+    {
+      "Modèle": "HistGradientBoosting",
+      "AUC-PR val": 0.3228,
+      "rappel": 0.2105,
+      "precision": 0.4138,
+      "f1": 0.2791
+    },
+    {
+      "Modèle": "LightGBM",
+      "AUC-PR val": 0.3693,
+      "rappel": 0.1053,
+      "precision": 0.4615,
+      "f1": 0.1714
+    },
+    {
+      "Modèle": "XGBoost",
+      "AUC-PR val": 0.3194,
+      "rappel": 0.1053,
+      "precision": 0.3333,
+      "f1": 0.16
+    }
+  ],
+  "eval_meta": {
+    "grouped": true,
+    "n": 808,
+    "n_fraudes": 17,
+    "prevalence": 0.02104,
+    "n_clients": 17,
+    "n_clients_fraude": 5
+  },
+  "details_source": {
+    "n_clients": 119,
+    "n_clients_train": 83,
+    "n_clients_val": 19,
+    "n_clients_test": 17,
+    "n_fraudes_test": 17,
+    "prevalence": 0.03678929765886288,
+    "test_grouped": true,
+    "classe_positive": "Target = Fraude (Suspect = non-fraude)"
+  }
+}

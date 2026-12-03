@@ -94,8 +94,47 @@ class TestFeaturesPaysim(unittest.TestCase):
         self.assertEqual(X["type_PAYMENT"].iloc[1], 1)
 
 
-class TestArtefacts(unittest.TestCase):
-    """Vérifie que chaque artefact est utilisable et cohérent avec ses métriques."""
+class TestFeaturesBank(unittest.TestCase):
+    def setUp(self):
+        self.etat = {
+            "types": ["ATM", "Paiement électronique"],
+            "statuts": ["Validé", "Echoué"],
+            "localisations": ["Dakar", "Thiès"],
+        }
+        self.df = pd.DataFrame([
+            {
+                "ID Clients": "C1", "Type de transaction": "ATM",
+                "Status operation": "Validé", "Localisation": "Dakar",
+                "Date": "2024-01-01 10:00:00", "Montant": 100.0,
+            },
+            {
+                "ID Clients": "C1", "Type de transaction": "Paiement électronique",
+                "Status operation": "Validé", "Localisation": "Thiès",
+                "Date": "2024-01-03 23:00:00", "Montant": 250.0,
+            },
+        ])
+
+    def test_historique_strictement_anterieur(self):
+        X, _ = sources._features_bank(self.df, self.etat, historique={})
+        self.assertEqual(X["nb_trans_passees"].tolist(), [0.0, 1.0])
+        self.assertEqual(X["nb_trans_7j"].tolist(), [0.0, 1.0])
+        self.assertEqual(X["log_seconds_depuis"].iloc[0], 0.0)
+        self.assertGreater(X["log_seconds_depuis"].iloc[1], 0.0)
+
+    def test_nouveau_client_valeurs_neutres(self):
+        X, _ = sources._features_bank(self.df, self.etat, historique=None)
+        self.assertEqual(X["nb_trans_passees"].tolist(), [0.0, 0.0])
+        self.assertEqual(X["nb_trans_7j"].tolist(), [0.0, 0.0])
+        self.assertEqual(X["ecart_log_montant_7j"].tolist(), [0.0, 0.0])
+
+    def test_pas_de_fuite_ni_identifiant(self):
+        X, _ = sources._features_bank(self.df, self.etat, historique={})
+        for interdit in ["Target", "ID Clients", "Numero de compte", "Identifiant operation"]:
+            self.assertNotIn(interdit, X.columns)
+        self.assertIn("type_paiement_electronique", X.columns)
+
+
+
 
     def test_artefacts_presents_et_coherents(self):
         for source in sources.CHEMINS:
@@ -115,7 +154,12 @@ class TestArtefacts(unittest.TestCase):
             # Les features produites pour l'échantillon brut doivent correspondre au modèle.
             X = sources.preparer_lignes(source, artefact["echantillon_brut"], artefact.get("etat"))
             X = X.reindex(columns=artefact["feature_columns"], fill_value=0)
-            p = artefact["model"].predict_proba(X.to_numpy(np.float32))
+            model = artefact["model"]
+            names = getattr(model, "feature_names_in_", None)
+            payload = X.to_numpy(np.float32)
+            if names is not None:
+                payload = pd.DataFrame(payload, columns=list(names))
+            p = model.predict_proba(payload)
             self.assertEqual(p.shape[0], len(artefact["echantillon_brut"]))
 
     def test_echantillons_sans_donnees_personnelles(self):
@@ -124,6 +168,7 @@ class TestArtefacts(unittest.TestCase):
             "cc_num", "first", "last", "street", "city", "state", "zip", "job",
             "gender", "dob", "trans_num", "nameorig", "namedest",
             "oldbalanceorg", "newbalanceorig", "oldbalancedest", "newbalancedest",
+            "id clients", "numero de compte", "identifiant operation",
         }
         for source in sources.CHEMINS:
             chemin = os.path.join(ARTIFACTS_DIR, f"{source}.pkl")

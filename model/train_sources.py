@@ -1,10 +1,11 @@
 """
-Entraînement des modèles de détection de fraude sur les 3 sources brutes.
+Entraînement des modèles de détection de fraude sur les 4 sources brutes.
 
 Sources :
-    - card_banking  : data/raw/card_banking/creditcard.csv
-    - ecommerce     : data/raw/ecommerce/fraudTrain.csv + fraudTest.csv
-    - mobile_money  : data/raw/mobile_money/paysim dataset.csv
+    - card_banking      : data/raw/card_banking/creditcard.csv
+    - ecommerce         : data/raw/ecommerce/fraudTrain.csv + fraudTest.csv
+    - mobile_money      : data/raw/mobile_money/paysim dataset.csv
+    - bank_transaction  : data/raw/bank_transaction/Bank_transaction.csv
 
 Pour chaque source :
     1. charge les données par blocs (splits temporels définis dans sources.py) ;
@@ -39,6 +40,7 @@ from sklearn.metrics import (
     precision_score,
     recall_score,
 )
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -128,6 +130,41 @@ def metriques(y, proba, seuil):
     }
 
 
+def validation_croisee(jeu, n_splits: int = 5, n_repeats: int = 2) -> list[dict]:
+    """Validation croisée répétée PAR CLIENT (clients jamais vus à l'entraînement).
+
+    Retourne une ligne par (répétition, pli, modèle). Les sources sans identifiant
+    client stable ne sont pas évaluées ici : leur test reste temporel.
+    """
+    if jeu.groups is None:
+        return []
+    lignes: list[dict] = []
+    for repetition in range(n_repeats):
+        splitter = StratifiedGroupKFold(
+            n_splits=n_splits, shuffle=True, random_state=42 + repetition
+        )
+        for pli, (idx_tr, idx_te) in enumerate(
+            splitter.split(jeu.X, jeu.y, jeu.groups), start=1
+        ):
+            if int(jeu.y[idx_tr].sum()) == 0 or int(jeu.y[idx_te].sum()) == 0:
+                continue
+            y_tr = jeu.y[idx_tr]
+            for nom, modele in candidats(y_tr).items():
+                modele.fit(jeu.X[idx_tr], y_tr)
+                proba = proba_fraude(modele, jeu.X[idx_te])
+                pred = (proba >= 0.5).astype(int)
+                lignes.append({
+                    "repetition": repetition + 1,
+                    "pli": pli,
+                    "modele": nom,
+                    "rappel": round(float(recall_score(jeu.y[idx_te], pred, zero_division=0)), 4),
+                    "precision": round(float(precision_score(jeu.y[idx_te], pred, zero_division=0)), 4),
+                    "f1": round(float(f1_score(jeu.y[idx_te], pred, zero_division=0)), 4),
+                    "auc_pr": round(float(average_precision_score(jeu.y[idx_te], proba)), 4),
+                })
+    return lignes
+
+
 def entrainer_source(nom_source: str):
     print("=" * 72)
     print(f"SOURCE : {nom_source} — {sources.LIBELLES[nom_source]}")
@@ -135,7 +172,13 @@ def entrainer_source(nom_source: str):
     jeu = sources.charger(nom_source)
     # Petit échantillon brut conservé dans l'artefact : l'app n'a plus besoin des Gros CSV
     # pour afficher le dashboard / l'aperçu des données.
-    echantillon_brut = pd.read_csv(sources.CHEMINS[nom_source][0], nrows=500)
+    echantillon_brut = sources.lire_brut(nom_source, nrows=500)
+    if nom_source == "bank_transaction":
+        # L'aperçu conservé dans l'artefact ne doit contenir aucun identifiant.
+        echantillon_brut = echantillon_brut.drop(
+            columns=["ID Clients", "Numero de compte", "Identifiant operation"],
+            errors="ignore",
+        )
     Xtr, ytr = jeu.X[jeu.train], jeu.y[jeu.train]
     Xva, yva = jeu.X[jeu.val], jeu.y[jeu.val]
     Xte, yte = jeu.X[jeu.test], jeu.y[jeu.test]
@@ -177,8 +220,42 @@ def entrainer_source(nom_source: str):
     print(f"TEST F1 : AUC-PR={m_f1['auc_pr']} rappel={m_f1['rappel']} precision={m_f1['precision']} f1={m_f1['f1']}")
     print(f"TEST F2 : rappel={m_f2['rappel']} precision={m_f2['precision']} f1={m_f2['f1']}")
 
+    # Contexte non sensible aligné sur l'échantillon d'évaluation : sert au
+    # dashboard (entonnoir, activité hebdomadaire, file d'alertes prioritaire).
+    eval_rows = None
+    eval_meta = {
+        "grouped": bool(jeu.grouped_split),
+        "n": int(len(eval_y)),
+        "n_fraudes": int((eval_y == 1).sum()),
+        "prevalence": round(float((eval_y == 1).mean()), 6),
+    }
+    if jeu.context is not None:
+        eval_rows = jeu.context.iloc[jeu.test].reset_index(drop=True).iloc[idx_eval].reset_index(drop=True).copy()
+        eval_rows["proba"] = eval_proba
+        eval_rows["y"] = eval_y
+        eval_meta["n_clients"] = int(eval_rows["client"].nunique())
+        eval_meta["n_clients_fraude"] = int(
+            eval_rows.loc[eval_rows["y"] == 1, "client"].nunique()
+        )
+
+    print("\nValidation croisée 5x2 par client ...")
+    cv_results = validation_croisee(jeu)
+    cv_resume = []
+    if cv_results:
+        cv_df = pd.DataFrame(cv_results)
+        cv_resume = (
+            cv_df.groupby("modele")[["auc_pr", "f1", "rappel", "precision"]]
+            .agg(["mean", "std"]).round(4).reset_index().to_dict("records")
+        )
+        print(cv_df.groupby("modele")[["auc_pr", "f1"]].agg(["mean", "std"]).round(4).to_string())
+
+    # Contexte de fond pour SHAP (petit échantillon, jamais de données brutes sensibles).
+    rng_bg = np.random.default_rng(7)
+    bg_idx = rng_bg.choice(len(Xtr), size=min(100, len(Xtr)), replace=False)
+    shap_background = Xtr[bg_idx].astype(np.float32)
+
     artefact = {
-        "version": 3,
+        "version": 4,
         "source": nom_source,
         "source_libelle": sources.LIBELLES[nom_source],
         "protocole": sources.PROTOCOLE[nom_source],
@@ -192,10 +269,15 @@ def entrainer_source(nom_source: str):
         "metriques_val": {"seuil_f1": metriques(yva, meilleure_proba_val, seuil_f1), "seuil_f2": metriques(yva, meilleure_proba_val, seuil_f2)},
         "metriques_test": m_f1,
         "metriques_test_f2": m_f2,
+        "metriques_clients_test": m_f1,
         "rapport_test": rapport,
         "matrice_confusion_test": cm,
         "eval_y": eval_y,
         "eval_proba": eval_proba,
+        "eval_rows": eval_rows,
+        "eval_meta": eval_meta,
+        "cv_results": cv_results,
+        "shap_background": shap_background,
         "details_source": jeu.details,
         "echantillon_brut": echantillon_brut,
         "classes": ["Non-Fraude", "Fraude"],
@@ -203,7 +285,11 @@ def entrainer_source(nom_source: str):
     os.makedirs(ARTIFACTS_DIR, exist_ok=True)
     chemin = os.path.join(ARTIFACTS_DIR, f"{nom_source}.pkl")
     joblib.dump(artefact, chemin)
-    resume = {k: artefact[k] for k in ["source", "model_nom", "best_threshold_f1", "metriques_test", "comparaison_modeles"]}
+    resume = {k: artefact[k] for k in [
+        "source", "model_nom", "best_threshold_f1", "metriques_test",
+        "metriques_clients_test", "comparaison_modeles", "eval_meta",
+        "details_source",
+    ]}
     with open(os.path.join(ARTIFACTS_DIR, f"{nom_source}.json"), "w", encoding="utf-8") as f:
         json.dump(resume, f, ensure_ascii=False, indent=2)
     print(f"Sauvegardé : {chemin}")

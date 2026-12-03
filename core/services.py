@@ -19,10 +19,15 @@ INCIDENT_STATUSES = ["OPEN", "INVESTIGATING", "MITIGATED", "CLOSED"]
 # Modèles
 # ---------------------------------------------------------------------------
 def seed_models() -> None:
-    if db.scalar("SELECT COUNT(*) FROM models") > 0:
-        return
+    """Enregistre les canaux manquants sans dupliquer ceux déjà présents."""
+    existing = {
+        row["channel"] for _, row in db.query_df("SELECT channel FROM models").iterrows()
+    }
     for channel in ml.CHANNELS:
+        if channel in existing:
+            continue
         md = ml.model_metadata(channel)
+        split = "groupé par client" if "client" in md["protocole"].lower() else "temporel"
         db.execute(
             "INSERT INTO models(id, channel, name, version, status, roc_auc, auc_pr, "
             "precision_score, recall_score, f1_score, threshold_f1, threshold_f2, trained_at, "
@@ -31,7 +36,7 @@ def seed_models() -> None:
              round(md["roc_auc"], 4), round(md["auc_pr"], 4), round(md["precision"], 4),
              round(md["recall"], 4), round(md["f1"], 4), md["threshold_f1"], md["threshold_f2"],
              md["trained_at"], f"model/artifacts/{channel}.pkl", md["sha256"],
-             "Modèle de production — split temporel, seuils calibrés sur validation."),
+             f"Modèle de production — split {split}, seuils calibrés sur validation."),
         )
 
 
