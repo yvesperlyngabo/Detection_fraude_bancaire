@@ -6,6 +6,7 @@ joblib==1.5.3
 plotly==5.24.1
 xgboost==3.3.0
 lightgbm==4.6.0
+shap==0.52.0
 scipy==1.18.0
 reportlab>=4.0
 openpyxl>=3.1
