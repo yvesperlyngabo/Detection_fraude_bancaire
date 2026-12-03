@@ -138,7 +138,7 @@ def _ensure_alert_volume(target: int = 36) -> None:
 
 def seed_investigations() -> None:
     alerts = services.alerts_df().head(10)
-    investigators = auth.users_by_role("investigator", "analyst")
+    investigators = auth.users_by_role("analyst", "admin")
     if not investigators:
         return
     plan = [
@@ -171,13 +171,16 @@ def seed_incidents() -> None:
     if db.scalar("SELECT COUNT(*) FROM incidents") > 0:
         return
     plan = [
-        ("Tentative d'accès massif à l'API de scoring", "HIGH", "INVESTIGATING", "admin@fraudguard.ai",
+        ("Tentative d'accès massif à l'API de scoring", "HIGH", "INVESTIGATING",
+         "yvesperlyngabo@fraudguard.local",
          "Volume anormal de requêtes provenant d'une plage IP inconnue ; rate limiting activé."),
-        ("Artefact modèle modifié hors processus", "CRITICAL", "MITIGATED", "admin@fraudguard.ai",
+        ("Artefact modèle modifié hors processus", "CRITICAL", "MITIGATED",
+         "yvesperlyngabo@fraudguard.local",
          "Empreinte SHA-256 non conforme détectée sur un modèle expérimental ; artefact isolé."),
-        ("Pic de faux positifs sur Mobile Money", "MEDIUM", "OPEN", "analyst@fraudguard.ai",
+        ("Pic de faux positifs sur Mobile Money", "MEDIUM", "OPEN", "analyst@fraudguard.local",
          "Dérive de la distribution des montants après une campagne promotionnelle."),
-        ("Échec de rotation des journaux d'audit", "LOW", "CLOSED", "admin@fraudguard.ai",
+        ("Échec de rotation des journaux d'audit", "LOW", "CLOSED",
+         "yvesperlyngabo@fraudguard.local",
          "Job de rotation en échec pendant 2 h ; rattrapage effectué, aucune perte de logs."),
     ]
     for title, severity, status, owner, description in plan:
@@ -196,9 +199,11 @@ def seed_notifications() -> None:
         ("Rapport d'audit disponible", "La chaîne de hachage a été vérifiée avec succès.", "info"),
         ("Incident critique atténué", "L'artefact suspect a été isolé du registre.", "critical"),
     ]
+    admins = auth.users_by_role("admin")
     for title, message, level in notes:
         if db.scalar("SELECT COUNT(*) FROM notifications WHERE title = ?", (title,)) == 0:
-            db.notify("admin@fraudguard.ai", title, message, level)
+            for admin in admins:
+                db.notify(admin["email"], title, message, level)
 
 
 def seed_activity() -> None:
@@ -208,16 +213,22 @@ def seed_activity() -> None:
                     {"version": "1.0.0", "environment": "demo"})
     db.record_audit("system", "system", "MODELS_LOADED", "model/artifacts",
                     {"channels": list(ml.CHANNELS), "auto_retrain": False})
-    db.record_audit("admin@fraudguard.ai", "admin", "AUDIT_CHAIN_VERIFIED", "audit_logs",
-                    {"result": "valid"})
-    db.record_audit("analyst@fraudguard.ai", "analyst", "ALERT_REVIEWED", "ALR-DEMO",
+    db.record_audit("yvesperlyngabo@fraudguard.local", "admin", "AUDIT_CHAIN_VERIFIED",
+                    "audit_logs", {"result": "valid"})
+    db.record_audit("analyst@fraudguard.local", "analyst", "ALERT_REVIEWED", "ALR-DEMO",
                     {"decision": "REVIEW"})
 
 
-def ensure_seeded() -> None:
+def ensure_base() -> None:
+    """Prépare le strict nécessaire avant l'authentification (rapide)."""
     db.init_db()
     auth.seed_users()
     services.seed_models()
+
+
+def ensure_seeded() -> None:
+    """Charge le jeu de démonstration complet après connexion."""
+    ensure_base()
     if db.scalar("SELECT COUNT(*) FROM transactions") == 0:
         seed_activity()
         seed_transactions()

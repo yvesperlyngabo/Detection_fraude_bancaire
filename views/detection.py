@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from core import db, ml, services
+from core import auth, db, ml, services
 from model import sources
 from ui import theme
 
@@ -23,14 +23,14 @@ def _result(channel: str, raw: pd.DataFrame, ctx: dict) -> None:
     with c1:
         st.markdown(f"""
         <div class="fg-score-hero">
-          <div class="fg-kicker">{ml.CHANNELS[channel]['label']} · évaluation instantanée</div>
+          <div class="fg-kicker">{ml.CHANNELS[channel]['label']} · {theme.t('detection.instant')}</div>
           <div class="score" style="color:{ml.RISK_COLORS[level]}">{scored['score']:.0f}<small>/100</small></div>
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
             {theme.risk_badge(level)}
             {theme.decision_badge(scored['decision'])}
           </div>
           <div style="margin-top:12px;font-size:.78rem;color:var(--muted)">
-            Modèle {model['name'] if model else art['model_nom']} · {model['version'] if model else 'v1.0.0'}
+            {theme.t('detection.model')} {model['name'] if model else art['model_nom']} · {model['version'] if model else 'v1.0.0'}
           </div>
         </div>""", unsafe_allow_html=True)
     with c2:
@@ -38,7 +38,7 @@ def _result(channel: str, raw: pd.DataFrame, ctx: dict) -> None:
     with c3:
         st.markdown(f"""
         <div class="fg-card" style="height:100%">
-          <div class="fg-kicker">Recommandation</div>
+          <div class="fg-kicker">{theme.t('detection.recommendation')}</div>
           <div style="font-family:'Space Grotesk';font-size:1.55rem;font-weight:700;margin:4px 0 8px 0">
             {scored['decision']}
           </div>
@@ -47,7 +47,7 @@ def _result(channel: str, raw: pd.DataFrame, ctx: dict) -> None:
 
     c4, c5 = st.columns([1.1, 1])
     with c4:
-        theme.section("Signaux contributifs", "Explication du score")
+        theme.section(theme.t("detection.signals"), theme.t("detection.signals_hint"))
         if signals:
             for s in signals:
                 st.markdown(f"""
@@ -59,15 +59,13 @@ def _result(channel: str, raw: pd.DataFrame, ctx: dict) -> None:
                   <span class="vl">{s['impact']:.0f}%</span>
                 </div>""", unsafe_allow_html=True)
         else:
-            theme.empty("Aucun signal marquant.")
+            theme.empty(theme.t("detection.no_signal"))
     with c5:
-        theme.section("Décision analyste", "Aucune action automatique")
-        st.caption(
-            "La recommandation du modèle n'est jamais appliquée automatiquement. "
-            "Enregistrez la transaction pour créer une alerte et lancer une investigation."
-        )
-        if st.button("Enregistrer et créer une alerte", type="primary", key="save_detection",
-                     disabled=scored["decision"] == "ACCEPT"):
+        theme.section(theme.t("detection.decision"), theme.t("detection.no_auto"))
+        st.caption(theme.t("detection.no_auto_note"))
+        can_alert = auth.has_perm(ctx["user"], "alerts.manage")
+        if st.button(theme.t("detection.save_alert"), type="primary", key="save_detection",
+                     disabled=not can_alert or scored["decision"] == "ACCEPT"):
             tx_id = services.insert_transaction(
                 external_id=f"TX-SIM-{db.new_id()[:8]}",
                 channel=channel,
@@ -85,30 +83,33 @@ def _result(channel: str, raw: pd.DataFrame, ctx: dict) -> None:
             services.create_alert(tx, ctx["user"]["email"], ctx["role"])
             db.record_audit(ctx["user"]["email"], ctx["role"], "MANUAL_SCORING", tx["external_id"],
                             {"decision": scored["decision"], "score": scored["score"]})
-            st.success(f"Transaction {tx['external_id']} enregistrée et alerte générée.")
+            st.success(theme.t("detection.saved", id=tx["external_id"]))
+        if not can_alert:
+            st.caption(theme.t("common.read_only"))
 
 
 def _form_card(ctx: dict) -> None:
     with st.form("form_card"):
         c1, c2, c3 = st.columns(3)
-        montant = c1.number_input("Montant ($)", min_value=0.0, value=250.0, step=10.0)
-        heure = c2.slider("Heure de la transaction", 0, 23, 14)
-        jour = c3.number_input("Jour (secondes depuis le début)", min_value=0, value=86400, step=3600)
-        with st.expander("Composantes PCA V1 à V28"):
+        montant = c1.number_input(theme.t("detection.amount"), min_value=0.0, value=250.0,
+                                  step=10.0)
+        heure = c2.slider(theme.t("detection.hour"), 0, 23, 14)
+        jour = c3.number_input(theme.t("detection.day"), min_value=0, value=86400, step=3600)
+        with st.expander(theme.t("detection.pca")):
             texte = st.text_area(
-                "28 valeurs séparées par des virgules",
+                theme.t("detection.pca_values"),
                 value=", ".join(["0"] * 28), label_visibility="collapsed",
             )
-        submitted = st.form_submit_button("Analyser la transaction", type="primary")
+        submitted = st.form_submit_button(theme.t("detection.analyze"), type="primary")
     if not submitted:
         return
     try:
         valeurs = [float(x.strip()) for x in texte.split(",") if x.strip() != ""]
     except ValueError:
-        st.error("Les composantes PCA doivent être numériques.")
+        st.error(theme.t("detection.pca_invalid"))
         return
     if len(valeurs) != 28:
-        st.error("Il faut exactement 28 valeurs pour V1 à V28.")
+        st.error(theme.t("detection.pca_count"))
         return
     ligne = {"Time": heure * 3600, "Amount": montant}
     ligne.update({f"V{i}": valeurs[i - 1] for i in range(1, 29)})
@@ -120,10 +121,11 @@ def _form_mobile(ctx: dict) -> None:
         "CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"]
     with st.form("form_mobile"):
         c1, c2, c3 = st.columns(3)
-        montant = c1.number_input("Montant ($)", min_value=0.0, value=12_000.0, step=1_000.0)
-        step = c2.number_input("Pas de temps (1-743)", min_value=1, max_value=743, value=320)
-        type_tx = c3.selectbox("Type d'opération", types)
-        submitted = st.form_submit_button("Analyser la transaction", type="primary")
+        montant = c1.number_input(theme.t("detection.amount"), min_value=0.0, value=12_000.0,
+                                  step=1_000.0)
+        step = c2.number_input(theme.t("detection.step"), min_value=1, max_value=743, value=320)
+        type_tx = c3.selectbox(theme.t("detection.operation"), types)
+        submitted = st.form_submit_button(theme.t("detection.analyze"), type="primary")
     if submitted:
         _result("mobile_money",
                 pd.DataFrame([{"step": step, "type": type_tx, "amount": montant}]), ctx)
@@ -135,22 +137,26 @@ def _form_ecommerce(ctx: dict) -> None:
     marchands = etat.get("marchands", [])
     with st.form("form_ecom"):
         c1, c2, c3 = st.columns(3)
-        montant = c1.number_input("Montant ($)", min_value=0.0, value=90.0, step=5.0)
-        categorie = c2.selectbox("Catégorie", categories)
-        marchand = c3.selectbox("Marchand", marchands + ["Autre"])
+        montant = c1.number_input(theme.t("detection.amount"), min_value=0.0, value=90.0,
+                                  step=5.0)
+        categorie = c2.selectbox(theme.t("detection.category"), categories)
+        marchand = c3.selectbox(theme.t("detection.merchant"),
+                                marchands + [theme.t("detection.other")])
         c4, c5, c6, c7 = st.columns(4)
-        age = c4.number_input("Âge", 18, 100, 35)
-        distance = c5.number_input("Distance client-marchand (km)", 0.0, 20_000.0, 15.0, step=5.0)
-        population = c6.number_input("Population de la ville", 0, 10_000_000, 80_000, step=10_000)
-        heure = c7.slider("Heure", 0, 23, 21)
-        submitted = st.form_submit_button("Analyser la transaction", type="primary")
+        age = c4.number_input(theme.t("detection.age"), 18, 100, 35)
+        distance = c5.number_input(theme.t("detection.distance"), 0.0, 20_000.0, 15.0, step=5.0)
+        population = c6.number_input(theme.t("detection.population"), 0, 10_000_000, 80_000,
+                                     step=10_000)
+        heure = c7.slider(theme.t("detection.hour_short"), 0, 23, 21)
+        submitted = st.form_submit_button(theme.t("detection.analyze"), type="primary")
     if not submitted:
         return
     date = pd.Timestamp("2020-07-15") + pd.Timedelta(hours=int(heure))
     unix = int(date.timestamp())
     ligne = {
         "trans_date_trans_time": date.strftime("%Y-%m-%d %H:%M:%S"),
-        "merchant": marchand if marchand != "Autre" else "__marchand_inconnu__",
+        "merchant": marchand if marchand != theme.t("detection.other")
+        else "__marchand_inconnu__",
         "category": categorie,
         "amt": montant,
         "dob": (date - pd.Timedelta(days=age * 365.25)).strftime("%Y-%m-%d"),
@@ -164,17 +170,16 @@ def _form_ecommerce(ctx: dict) -> None:
 
 def render(ctx: dict) -> None:
     theme.page_header(
-        "◎", "Moteur de détection", "Détection des fraudes",
-        "Score de risque, niveau, recommandation et signaux explicatifs pour une transaction.",
+        "◎", theme.t("detection.eyebrow"), theme.t("page.detection.title"),
+        theme.t("page.detection.subtitle"),
     )
     st.markdown(
         '<div class="fg-card" style="padding:14px 18px;margin-bottom:14px">'
-        '<span style="color:var(--muted);font-size:.85rem">Le <b>score de risque</b> (0-100) est un indice relatif '
-        'au canal, calibré sur la distribution de référence. Il ne doit pas être interprété comme une '
-        'probabilité de fraude.</span></div>', unsafe_allow_html=True,
+        f'<span style="color:var(--muted);font-size:.85rem">{theme.t("detection.note")}</span>'
+        '</div>', unsafe_allow_html=True,
     )
     channel = st.segmented_control(
-        "Canal de paiement", list(ml.CHANNELS),
+        theme.t("detection.channel"), list(ml.CHANNELS),
         format_func=lambda c: ml.CHANNELS[c]["label"], default="card_banking",
         key="detect_channel",
     ) or "card_banking"

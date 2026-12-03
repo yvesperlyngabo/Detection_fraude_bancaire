@@ -1,17 +1,16 @@
 # Rapport de livraison — FraudGuard AI
 
 **Projet :** plateforme de détection de fraude financière et de supervision SOC  
-**Version :** 1.0.0  
-**Date :** 2 décembre 2026  
-**Dépôt cible :** `https://github.com/yvesperlyngabo/Detection_fraude_bancaire`
+- **Version :** 2.0.0
+- **Date :** 3 décembre 2026
+- **Dépôt cible :** `https://github.com/yvesperlyngabo/Detection_fraude_bancaire`
 
 ---
 
 ## 1. Objet et périmètre
 
-La démonstration Streamlit initiale a été remplacée par une application métier complète,
-**FraudGuard AI**, destinée à illustrer le fonctionnement d'une plateforme fintech de détection de
-fraude :
+FraudGuard AI est une application métier complète destinée à illustrer le fonctionnement d'une
+plateforme fintech de détection de fraude :
 
 - supervision des transactions sur trois canaux ;
 - scoring par des modèles supervisés réellement entraînés ;
@@ -22,10 +21,12 @@ fraude :
 - gestion des incidents de sécurité ;
 - gouvernance et paramètres.
 
-L'application est **volontairement sans authentification** : aucun écran de connexion, aucun mot de
-passe, aucun MFA. Le rôle courant est un **profil de démonstration** choisi dans la barre latérale,
-mais les permissions de navigation restent appliquées pour montrer la séparation des
-responsabilités.
+Cette version corrige les six limitations fonctionnelles identifiées lors de la revue précédente :
+absence d'authentification, pagination plafonnée, exports non filtrés, absence de vues sauvegardées,
+absence de recherche globale et import CSV limité. Le détail figure en section 6.
+
+L'application conserve une page d'accueil **publique** qui n'expose aucune donnée métier. Toutes les
+pages privées exigent une session authentifiée et sont filtrées par les permissions du rôle.
 
 ---
 
@@ -36,55 +37,71 @@ responsabilités.
 | # | Page | Fonctions principales |
 |---:|---|---|
 | 1 | Tableau de bord | KPI, évolution quotidienne, répartition des risques, décisions par canal, dernières alertes, activité d'audit. |
-| 2 | Transactions | Filtres avancés, recherche, sélection d'une ligne, analyse explicable, import CSV validé. |
+| 2 | Transactions | Filtres avancés, recherche, tri, pagination serveur, détail explicable, exports CSV/PDF filtrés, import CSV idempotent et historique des lots. |
 | 3 | Détection des fraudes | Scoring manuel par canal, jauge, niveau, décision, signaux contributifs et explication. |
-| 4 | Alertes | File priorisée, fiche, attribution/réattribution, notes, historique, création d'investigation. |
-| 5 | Investigations | Affectation, notes, statut, classification finale, confirmation, historique complet. |
+| 4 | Alertes | File priorisée, filtres, tri, pagination serveur, fiche, attribution, notes, historique, vues sauvegardées, exports et création d'investigation. |
+| 5 | Investigations | Affectation, notes, statut, classification finale, confirmation, historique, filtres, tri, pagination et exports. |
 | 6 | Modèles ML | Cartes par canal, métriques, seuils, intégrité SHA-256, activation contrôlée, candidats expérimentaux. |
 | 7 | Surveillance | État des modèles, test KS de dérive, distribution production/référence, contrôle des artefacts. |
-| 8 | Utilisateurs | Annuaire de démonstration, rôles, activation, charge par enquêteur, actions d'administration. |
+| 8 | Utilisateurs | Création de comptes, rôles, activation, MFA, réinitialisation de mot de passe, charge par enquêteur, audit. |
 | 9 | Audit | Chaîne SHA-256, vérification, filtres, acteurs, actions et empreintes tronquées. |
 | 10 | Incidents | Déclaration, sévérité, statut, responsable, note de suivi, historique et confirmation de clôture. |
-| 11 | Paramètres | Profil, thème, notifications, gouvernance ML, rétention, export de configuration sans secret. |
+| 11 | Paramètres | Profil, apparence, accessibilité, notifications, sécurité (mot de passe, MFA, sessions), gouvernance ML, rétention et export de configuration sans secret. |
+
+Deux pages publiques complètent l'ensemble : **accueil public** (`views/landing.py`) et
+**connexion / MFA / enrôlement / réinitialisation** (`views/login.py`).
 
 ### 2.2 Identité visuelle
 
 - Thème sombre par défaut et mode clair commutable.
 - Palette : `#0B1220`, `#14243A`, `#2563EB`, `#06B6D4`, `#F8FAFC`, `#94A3B8`.
 - Niveaux de risque cohérents : `LOW` vert, `MEDIUM` bleu, `HIGH` orange, `CRITICAL` rouge.
-- Sidebar fixe avec logo, navigation filtrée par rôle et sélecteur de rôle.
-- Topbar avec recherche globale, période, notifications, état système, thème et profil.
+- Sidebar avec logo, navigation filtrée par rôle, sélecteur de langue et carte utilisateur.
+- Topbar avec recherche globale, période, notifications, thème et profil.
 - Cartes, badges, jauges, tableaux et animations légères.
 - Adaptation desktop, laptop, tablette et smartphone (grilles fluides, sidebar compacte, tableaux
   défilables).
+- Accessibilité : contraste renforcé, réduction des animations, texte agrandi et libellés
+  explicites.
 
-### 2.3 Rôles de démonstration
+### 2.3 Authentification et rôles
+
+- Connexion e-mail / mot de passe avec PBKDF2-HMAC-SHA256 (260 000 itérations, sel aléatoire).
+- Sessions serveur à jeton aléatoire, stockées sous forme de hash SHA-256, expiration après 8 heures.
+- MFA TOTP conforme RFC 6238, avec protection contre la réutilisation d'un même pas de temps.
+- Verrouillage du compte pendant 15 minutes après 5 échecs consécutifs.
+- Réinitialisation de mot de passe journalisée et notifiée aux administrateurs.
+- Révocation des autres sessions depuis les paramètres de sécurité.
 
 | Rôle | Pages accessibles |
 |---|---|
-| `admin` | Les 11 pages, dont Utilisateurs. |
+| `admin` | Les 11 pages, dont Utilisateurs et Audit. |
 | `analyst` | Dashboard, Transactions, Détection, Alertes, Investigations, Modèles, Surveillance, Incidents, Paramètres. |
-| `investigator` | Dashboard, Transactions, Alertes, Investigations, Surveillance, Incidents, Paramètres. |
-| `auditor` | Dashboard, Transactions, Modèles, Surveillance, Audit, Incidents, Paramètres. |
-| `viewer` | Dashboard, Transactions, Modèles, Surveillance, Paramètres. |
+| `viewer` | Dashboard, Surveillance, Modèles (lecture), Paramètres. |
 
-Les changements de rôle sont journalisés (`ROLE_SWITCHED`). La page Utilisateurs est réservée à
-l'administrateur.
+Les permissions sont vérifiées côté serveur par `auth.can()` (pages) et `auth.has_perm()`
+(actions). La navigation n'est qu'une conséquence du contrôle d'accès, jamais son unique barrière.
 
 ---
 
 ## 3. Architecture technique
 
 ```text
-app.py                 Routeur Streamlit, configuration, sidebar/topbar, dispatch des vues
-core/auth.py           Annuaire, rôles, permissions, navigation
-core/db.py             SQLite, schéma, audit chaîné, notifications, settings
+app.py                 Routeur public/privé, session, sidebar/topbar, dispatch des vues
+core/auth.py           Authentification, MFA, sessions, rôles, permissions, navigation
+core/security.py       PBKDF2, TOTP RFC 6238, jetons de session
+core/db.py             SQLite, schéma/migrations, audit chaîné, notifications, settings
+core/i18n.py           Traductions FR / EN
+core/imports.py        Import CSV robuste par blocs, idempotence, rejets
+core/export.py         Exports CSV (UTF-8 BOM) et PDF
+core/search.py         Recherche globale multi-entités filtrée par permissions
 core/ml.py             Artefacts, scoring, bandes de risque, explications, intégrité
 core/seed.py           Jeu de démonstration reproductible, sans CSV bruts
-core/services.py       CRUD et logique métier
+core/services.py       Requêtes paginées, exports, vues sauvegardées, logique métier
 ui/theme.py            Thème, composants HTML/CSS, graphiques Plotly
+ui/components.py       Pagination, exports, vues sauvegardées, refus d'accès
 ui/details.py          Panneau de détail transaction
-views/*.py             11 pages métier
+views/*.py             Landing, login/MFA et 11 pages métier
 model/sources.py       Features et splits des 3 sources
 model/train_sources.py Entraînement hors runtime
 model/artifacts/*.pkl  Modèles sérialisés + échantillon d'aperçu
@@ -97,9 +114,12 @@ legacy/                Anciens scripts conservés pour référence
 
 - SQLite : `data/fraudguard.db`.
 - Surcharge possible avec `FRAUDGUARD_DB`.
-- Tables : `users`, `transactions`, `alerts`, `alert_events`, `investigations`,
-  `investigation_notes`, `models`, `audit_logs`, `notifications`, `incidents`, `settings`.
-- Initialisation et seed automatiques au premier lancement.
+- Tables : `users`, `sessions`, `password_resets`, `transactions`, `alerts`, `alert_events`,
+  `investigations`, `investigation_notes`, `models`, `audit_logs`, `notifications`, `incidents`,
+  `settings`, `saved_views`, `import_batches`.
+- Migrations idempotentes : colonnes ajoutées sur base existante (`source_hash`,
+  `import_batch_id`, `role_scope`, préférences utilisateur, MFA). L'index unique sur `source_hash`
+  est créé après la migration pour rester compatible avec les bases déjà déployées.
 - La base et les fichiers WAL/SHM sont exclus de Git et de l'image Docker.
 
 ### 3.2 Mode sans données brutes
@@ -109,8 +129,10 @@ applique des mutations contrôlées (montant, calendrier, variables) puis exécu
 du canal. Les transactions finales sont rescrorées après sélection pour garantir l'alignement entre
 lignes, features et scores.
 
-Le jeu de démonstration contient 660 transactions, 78 alertes et 10 investigations, avec des
-exemples de tous les niveaux de risque. Il est reproductible (`random_state=42`).
+Le jeu de démonstration contient 660 transactions et une trentaine d'alertes, avec des exemples de
+tous les niveaux de risque. Il est reproductible (`random_state=42`). Le seed métier complet est
+exécuté après la première authentification, afin que la page publique reste instantanée et
+n'expose aucune donnée.
 
 ---
 
@@ -154,14 +176,8 @@ Le score 0-100 est une projection par morceaux du rang percentile de la probabil
 | `75 – 90` | `HIGH` | `REVIEW` |
 | `≥ 90` | `CRITICAL` | `BLOCK` |
 
-La projection garantit la cohérence :
-
-- score `< 60` ⇔ `ACCEPT` ;
-- score `60–90` ⇔ `REVIEW` ;
-- score `≥ 90` ⇔ `BLOCK`.
-
-L'interface rappelle explicitement que le score est un **indice relatif au canal**, pas une
-probabilité de fraude.
+La projection garantit la cohérence entre score, niveau et décision. L'interface rappelle
+explicitement que le score est un **indice relatif au canal**, pas une probabilité de fraude.
 
 ### 4.4 Explicabilité
 
@@ -176,16 +192,25 @@ probabilité de fraude.
 - Statuts `VALIDATED` et `EXPERIMENTAL`.
 - Activation désactivée tant que le modèle n'est pas validé, que l'artefact n'est pas intact ou que
   la confirmation n'est pas cochée.
-- Aucun réentraînement automatique.
-- Aucune activation automatique.
+- Aucun réentraînement automatique et aucune activation automatique.
 - Registre : version, métriques, seuils, date, SHA-256, notes.
-- Les candidats expérimentaux sont affichés sans artefact activable ; aucun faux modèle n'est créé.
+- Les candidats expérimentaux sont affichés sans artefact activable.
 
 ---
 
 ## 5. Sécurité, audit et conformité
 
-### 5.1 Absence de PII
+### 5.1 Authentification et sessions
+
+- Mots de passe : PBKDF2-HMAC-SHA256, sel aléatoire, comparaison à temps constant.
+- Politique de mot de passe : 10 caractères minimum, majuscule, minuscule, chiffre et symbole.
+- Sessions : jeton aléatoire de 32 octets, hash SHA-256 en base, expiration et révocation.
+- TOTP : secret Base32, URI de provisioning, anti-rejeu par mémorisation du dernier pas.
+- Aucun mot de passe, secret MFA ou jeton brut n'apparaît dans les journaux ou l'interface.
+- Le compte administrateur historique est conservé ; les anciens comptes de démonstration sont
+  désactivés et privés de mot de passe utilisable.
+
+### 5.2 Absence de PII
 
 Ne sont **jamais persistés** :
 
@@ -198,24 +223,25 @@ Ne sont **jamais persistés** :
 Sont persistés :
 
 - features numériques préparées ;
-- aperçu strictement non sensible (canal, montant, calendrier, catégorie/marchand public, population).
+- aperçu strictement non sensible (canal, montant, calendrier, catégorie/marchand public,
+  population).
 
 Les artefacts versionnés appliquent la même règle. Leurs échantillons d'aperçu ont été expurgés :
 suppression des identifiants de carte et de compte, noms, adresses, professions, dates de naissance
 et soldes ; décalage des dates et des coordonnées restantes pour préserver les variables du modèle.
-Un test automatisé vérifie l'absence de ces colonnes dans `model/artifacts/*.pkl`.
+Un test automatisé vérifie l'absence de ces colonnes dans les transactions et les artefacts.
 
-### 5.2 Audit
+### 5.3 Audit
 
 - Journal en ajout seul.
 - Chaîne SHA-256 : chaque entrée référence le hash de la précédente.
 - `verify_audit_chain()` recalcule toute la chaîne et localise la première anomalie.
 - Aucune fonction de modification ou de suppression dans l'interface.
 - Filtrage des mots-clés sensibles dans les détails.
-- Actions tracées : connexions de démonstration, changements de rôle, décisions, validations,
-  imports, activation de modèle, incidents, paramètres.
+- Actions tracées : connexions, échecs, MFA, changements de mot de passe, décisions, validations,
+  imports, activation de modèle, incidents, exports et paramètres.
 
-### 5.3 Incidents et notifications
+### 5.4 Incidents et notifications
 
 - Incidents avec sévérité `LOW` → `CRITICAL`, statut `OPEN` → `CLOSED`, responsable et note.
 - Confirmation obligatoire pour clôturer un incident.
@@ -224,9 +250,42 @@ Un test automatisé vérifie l'absence de ces colonnes dans `model/artifacts/*.p
 
 ---
 
-## 6. Déploiement
+## 6. Limitations corrigées
 
-### 6.1 Local
+Les six limitations de la revue précédente ont été traitées et couvertes par des tests.
+
+| # | Limitation initiale | Correction livrée | Fichiers principaux |
+|---:|---|---|---|
+| 1 | Aucune authentification ; rôle choisi dans la sidebar | Authentification serveur, sessions hachées, MFA TOTP obligatoire pour l'admin, verrouillage après 5 échecs, trois rôles et permissions revérifiées côté serveur. | `core/auth.py`, `core/security.py`, `views/login.py`, `app.py` |
+| 2 | Pagination plafonnée à 2 000 lignes | Pagination serveur réelle `COUNT` + `LIMIT/OFFSET` sur transactions, alertes et investigations ; calcul de la page avant rendu des widgets. | `core/services.py`, `ui/components.py`, `views/transactions.py`, `views/alerts.py`, `views/investigations.py` |
+| 3 | Exports non filtrés ou tronqués | Exports CSV (UTF-8 BOM) et PDF portant sur l'ensemble des lignes filtrées, sans plafond arbitraire, avec journalisation de l'export. | `core/export.py`, `ui/components.py`, pages métier |
+| 4 | Absence de vues sauvegardées | Vues personnelles ou partagées par rôle (`role_scope`), rechargement des filtres avant instanciation des widgets, suppression contrôlée par propriétaire ou admin. | `core/services.py`, `core/db.py`, `ui/components.py` |
+| 5 | Absence de recherche globale | Recherche multi-entités (transactions, alertes, investigations, utilisateurs, modèles, incidents, audit) filtrée selon les permissions du rôle. | `core/search.py`, `ui/theme.py` |
+| 6 | Import CSV limité à 500 lignes | Lecture par blocs, empreinte métier SHA-256, index unique, déduplication intra-fichier et inter-lots, rejets motivés, historique `import_batches`. | `core/imports.py`, `core/db.py`, `views/transactions.py` |
+
+### 6.1 Détails de mise en œuvre
+
+- **Pagination** : `components.page_state()` calcule la page et la taille avant la requête, puis
+  `components.pagination()` affiche les contrôles. Le total et les agrégats portent sur l'ensemble
+  du filtre, pas sur la page courante.
+- **Exports** : `transactions_export_df()`, `alerts_export_df()` et `investigations_export_df()`
+  réutilisent exactement les mêmes filtres que l'affichage. L'export est enregistré dans le journal
+  d'audit.
+- **Vues sauvegardées** : le chargement passe par `components.apply_pending_filters()` pour éviter
+  un conflit avec des widgets de filtre déjà instanciés.
+- **Recherche globale** : `search.allowed_entities()` applique les permissions avant toute requête ;
+  un observateur ne voit ni utilisateurs, ni audit, ni transactions.
+- **Import** : chaque ligne reçoit un `source_hash` unique. Un réimport du même fichier produit
+  `inserted = 0` et `duplicates = n`. Les lignes invalides sont rejetées avec un motif et ne sont
+  jamais persistées.
+- **i18n** : toutes les pages métier utilisent `theme.t()` ; les clés FR/EN couvrent navigation,
+  authentification, alertes, investigations, utilisateurs, paramètres, exports et vues.
+
+---
+
+## 7. Déploiement
+
+### 7.1 Local
 
 ```bash
 python -m venv .venv
@@ -235,7 +294,10 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-### 6.2 Docker
+Au premier accès, se connecter avec `yvesperlyngabo@fraudguard.local` / `admin`, enrôler le MFA,
+puis définir un mot de passe conforme depuis **Paramètres → Sécurité**.
+
+### 7.2 Docker
 
 ```bash
 docker compose up --build
@@ -248,7 +310,7 @@ docker compose up --build
 - Base persistée dans le volume `fraudguard_data`.
 - Healthcheck sur `/_stcore/health`.
 
-### 6.3 Variables
+### 7.3 Variables
 
 | Variable | Défaut | Description |
 |---|---|---|
@@ -256,12 +318,12 @@ docker compose up --build
 
 ---
 
-## 7. Validation réalisée
+## 8. Validation réalisée
 
-### 7.1 Tests automatisés
+### 8.1 Tests automatisés
 
 ```text
-15 passed
+24 passed
 ```
 
 Couverture :
@@ -273,45 +335,32 @@ Couverture :
 - seed, volumes et chaîne d'audit ;
 - cohérence score / décision sur l'ensemble des probabilités de test ;
 - absence de PII dans les transactions ;
-- permissions par rôle ;
+- authentification, MFA TOTP, anti-rejeu et verrouillage après échecs ;
+- permissions par rôle et navigation filtrée ;
+- authentification obsolète des anciens comptes de démonstration ;
+- pagination serveur, exports CSV/PDF, vues sauvegardées et recherche globale ;
+- import CSV idempotent, rejets et colonnes manquantes ;
 - workflow alerte → investigation → classification ;
-- smoke test Streamlit des 11 pages.
+- smoke test Streamlit des 11 pages en session administrateur.
 
-### 7.2 Validation manuelle des rôles
+### 8.2 Validation de l'interface
 
-Les 11 pages ont été parcourues via `streamlit.testing.v1.AppTest` sous les 5 rôles :
+Le smoke test `streamlit.testing.v1.AppTest` ouvre une session administrateur valide, parcourt les
+11 entrées de navigation et vérifie l'absence d'exception sur chaque page. Les menus des rôles
+`analyst` et `viewer` sont vérifiés par `auth.nav_items()` (9 et 3 entrées).
 
-| Rôle | Pages visitées | Exceptions |
-|---|---:|---:|
-| Administrateur | 11 | 0 |
-| Analyste fraude | 9 | 0 |
-| Investigateur | 7 | 0 |
-| Auditeur | 7 | 0 |
-| Observateur | 5 | 0 |
-
-Total : **39 rendus de page sans exception**.
-
-### 7.3 Intégrité
+### 8.3 Intégrité
 
 - Chaîne d'audit vérifiée : valide.
 - Trois artefacts modèles : SHA-256 conformes.
 - Aucun réentraînement au démarrage.
 - Aucun fichier brut nécessaire au runtime.
 
-### 7.4 Validation Docker
-
-- `docker compose build` : réussi.
-- Image `fraudguard-ai:latest` : construite sans réentraînement.
-- Conteneur démarré : état `healthy`.
-- `/_stcore/health` : réponse `ok`.
-- Seed exécuté dans le conteneur : 660 transactions, 78 alertes, audit valide.
-- Les trois artefacts sont chargés avec succès sous Python 3.14 dans l'image.
-
 ---
 
-## 8. Livraison
+## 9. Livraison
 
-### 8.1 Contenu versionné
+### 9.1 Contenu versionné
 
 - code de l'application (`app.py`, `core/`, `ui/`, `views/`) ;
 - pipelines et artefacts (`model/`) ;
@@ -321,7 +370,7 @@ Total : **39 rendus de page sans exception**.
 - documentation (`README.md`, ce rapport) ;
 - scripts historiques (`legacy/`).
 
-### 8.2 Contenu exclu
+### 9.2 Contenu exclu
 
 - `data/raw/` (~1,1 Go) ;
 - base SQLite locale ;
@@ -329,7 +378,7 @@ Total : **39 rendus de page sans exception**.
 - secrets Streamlit ;
 - anciens fichiers binaires du pipeline 3 classes.
 
-### 8.3 Dépôt GitHub
+### 9.3 Dépôt GitHub
 
 Dépôt cible : `https://github.com/yvesperlyngabo/Detection_fraude_bancaire`.  
 La branche de travail est `extension`. Le push final dépend des identifiants GitHub disponibles sur
@@ -337,23 +386,24 @@ la machine d'exécution.
 
 ---
 
-## 9. Limites et pistes d'amélioration
+## 10. Limites restantes et pistes d'amélioration
 
 1. **Mobile money** : ajouter des variables de vélocité par client et des fenêtres glissantes.
-2. **Authentification réelle** : l'absence de connexion est volontaire pour la démo ; une mise en
-   production exigerait SSO, RBAC serveur et MFA — hors périmètre de cette version.
-3. **Base de données** : migrer SQLite vers PostgreSQL pour un déploiement multi-instance.
-4. **MLOps** : planifier un réentraînement manuel revu et validé, avec suivi de drift plus riche.
-5. **Explicabilité** : ajouter SHAP par transaction pour une attribution encore plus précise.
-6. **Connecteurs** : ingestion temps réel via API/Kafka à la place de l'import CSV.
-7. **Observabilité** : métriques Prometheus, logs centralisés et alerting SOC.
+2. **MFA** : TOTP uniquement ; envisager SSO/OIDC et WebAuthn pour un déploiement d'entreprise.
+3. **E-mails** : la réinitialisation de mot de passe est journalisée et notifiée dans
+   l'application ; aucun fournisseur SMTP n'est branché.
+4. **Base de données** : migrer SQLite vers PostgreSQL pour un déploiement multi-instance.
+5. **MLOps** : planifier un réentraînement manuel revu et validé, avec un suivi de drift plus riche.
+6. **Explicabilité** : ajouter SHAP par transaction pour une attribution encore plus précise.
+7. **Connecteurs** : ingestion temps réel via API/Kafka à la place de l'import CSV.
+8. **Observabilité** : métriques Prometheus, logs centralisés et alerting SOC.
 
 ---
 
-## 10. Conclusion
+## 11. Conclusion
 
 FraudGuard AI fournit une base complète, cohérente et démontrable pour un projet de détection de
-fraude financière : trois modèles réels, une expérience métier aboutie, une gouvernance ML visible,
-un audit inviolable et un déploiement Docker reproductible. L'application respecte le choix explicite
-d'une démonstration **sans authentification**, tout en montrant comment les rôles et permissions
-structurent l'organisation d'un SOC financier.
+fraude financière : trois modèles réels, une expérience métier aboutie, une authentification solide
+avec MFA, une gouvernance ML visible, un audit inviolable, des exports maîtrisés, une recherche
+globale et un import CSV idempotent. Les six limitations de la revue précédente sont corrigées et
+couvertes par la suite de tests.

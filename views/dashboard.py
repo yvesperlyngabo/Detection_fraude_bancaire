@@ -21,8 +21,8 @@ def render(ctx: dict) -> None:
     period = ctx["period"]
     tx = _transactions(period)
     theme.page_header(
-        "◫", "Centre de supervision", "Tableau de bord",
-        "Vue consolidée des transactions, fraudes confirmées et alertes à traiter.",
+        "◫", theme.t("dashboard.eyebrow"), theme.t("page.dashboard.title"),
+        theme.t("page.dashboard.subtitle"),
     )
 
     confirmed = db.scalar(
@@ -39,23 +39,27 @@ def render(ctx: dict) -> None:
     blocked = int((tx["decision"] == "BLOCK").sum()) if len(tx) else 0
 
     theme.stat_grid([
-        {"label": "Transactions analysées", "value": f"{len(tx):,}".replace(",", " "),
+        {"label": theme.t("dashboard.kpi.transactions"),
+         "value": f"{len(tx):,}".replace(",", " "),
          "icon": "⇄", "accent": theme.PRIMARY,
-         "delta": f"<b>{blocked}</b> blocages recommandés sur la période"},
-        {"label": "Fraudes confirmées", "value": f"{confirmed:,}".replace(",", " "),
+         "delta": theme.t("dashboard.kpi.transactions_delta", count=blocked)},
+        {"label": theme.t("dashboard.kpi.confirmed"),
+         "value": f"{confirmed:,}".replace(",", " "),
          "icon": "◎", "accent": ml.RISK_COLORS["CRITICAL"],
-         "delta": f"Montant associé : <b>{fraud_amount:,.0f} $</b>".replace(",", " ")},
-        {"label": "Alertes à examiner", "value": f"{open_alerts:,}",
+         "delta": theme.t("dashboard.kpi.confirmed_delta",
+                          amount=f"{fraud_amount:,.0f}".replace(",", " "))},
+        {"label": theme.t("dashboard.kpi.alerts"), "value": f"{open_alerts:,}",
          "icon": "△", "accent": ml.RISK_COLORS["HIGH"],
-         "delta": "Priorité aux alertes <b>CRITICAL</b>"},
-        {"label": "Disponibilité du système", "value": "99,98 %",
+         "delta": theme.t("dashboard.kpi.alerts_delta")},
+        {"label": theme.t("dashboard.kpi.availability"), "value": "99,98 %",
          "icon": "◉", "accent": ml.RISK_COLORS["LOW"],
-         "delta": "36 jours sans interruption majeure"},
+         "delta": theme.t("dashboard.kpi.availability_delta")},
     ])
 
-    theme.section("Évolution des transactions", f"{period} derniers jours")
+    theme.section(theme.t("dashboard.trend"),
+                  theme.t("dashboard.trend_hint", period=period))
     if tx.empty:
-        theme.empty("Aucune transaction sur la période sélectionnée.")
+        theme.empty(theme.t("dashboard.no_data"))
     else:
         daily = tx.copy()
         daily["jour"] = pd.to_datetime(daily["occurred_at"]).dt.date
@@ -65,27 +69,29 @@ def render(ctx: dict) -> None:
         ).reset_index()
         fig = go.Figure()
         fig.add_trace(go.Scatter(
-            x=agg["jour"], y=agg["transactions"], mode="lines", name="Transactions",
+            x=agg["jour"], y=agg["transactions"], mode="lines",
+            name=theme.t("dashboard.tx_series"),
             line=dict(color=theme.CYAN, width=2.2, shape="spline"),
             fill="tozeroy", fillcolor="rgba(6,182,212,0.10)",
         ))
         fig.add_trace(go.Bar(
-            x=agg["jour"], y=agg["blocages"], name="Blocages recommandés",
+            x=agg["jour"], y=agg["blocages"], name=theme.t("dashboard.blocks_series"),
             marker_color="rgba(239,68,68,0.65)", yaxis="y2",
         ))
         fig.update_layout(
-            title="Volume quotidien et recommandations de blocage",
-            yaxis=dict(title="Transactions"),
-            yaxis2=dict(title="Blocages", overlaying="y", side="right", showgrid=False),
+            title=theme.t("dashboard.trend_title"),
+            yaxis=dict(title=theme.t("dashboard.tx_axis")),
+            yaxis2=dict(title=theme.t("dashboard.blocks_axis"), overlaying="y", side="right",
+                        showgrid=False),
             height=330, bargap=0.5,
         )
         st.plotly_chart(theme.style_fig(fig), width="stretch")
 
     c1, c2 = st.columns([1, 1.25])
     with c1:
-        theme.section("Répartition des niveaux de risque")
+        theme.section(theme.t("dashboard.risk"))
         if tx.empty:
-            theme.empty("Pas de données.")
+            theme.empty(theme.t("dashboard.no_data"))
         else:
             counts = tx["risk_level"].value_counts().reindex(ml.RISK_ORDER, fill_value=0)
             fig = go.Figure(go.Pie(
@@ -96,31 +102,35 @@ def render(ctx: dict) -> None:
             ))
             total = int(counts.sum())
             fig.update_layout(
-                annotations=[dict(text=f"<b>{total}</b><br><span style='font-size:10px'>transactions</span>",
-                                  showarrow=False, font=dict(size=18))],
+                annotations=[dict(
+                    text=f"<b>{total}</b><br><span style='font-size:10px'>"
+                         f"{theme.t('dashboard.risk_note')}</span>",
+                    showarrow=False, font=dict(size=18))],
                 showlegend=True, height=300, margin=dict(t=10, b=10),
             )
             st.plotly_chart(theme.style_fig(fig), width="stretch")
 
     with c2:
-        theme.section("Comparaison des 3 canaux")
+        theme.section(theme.t("dashboard.channels"))
         if tx.empty:
-            theme.empty("Pas de données.")
+            theme.empty(theme.t("dashboard.no_data"))
         else:
             chan = tx.groupby(["channel", "decision"]).size().reset_index(name="n")
             labels = {c: ml.CHANNELS[c]["label"] for c in ml.CHANNELS}
             chan["canal"] = chan["channel"].map(labels)
             fig = px.bar(
                 chan, x="canal", y="n", color="decision", barmode="group",
-                color_discrete_map=ml.DECISION_COLORS, labels={"n": "Transactions", "canal": ""},
+                color_discrete_map=ml.DECISION_COLORS,
+                labels={"n": theme.t("dashboard.tx_axis"), "canal": ""},
                 category_orders={"decision": ["ACCEPT", "REVIEW", "BLOCK"]},
             )
-            fig.update_layout(height=300, title="Décisions par canal de paiement")
+            fig.update_layout(height=300, title=theme.t("dashboard.channels_title"))
             st.plotly_chart(theme.style_fig(fig), width="stretch")
 
     c3, c4 = st.columns([1.35, 1])
     with c3:
-        theme.section("Dernières alertes", "Priorisées par criticité")
+        theme.section(theme.t("dashboard.latest_alerts"),
+                      theme.t("dashboard.latest_hint"))
         alerts = db.query_df(
             """SELECT a.code, a.priority, a.status, a.created_at, t.external_id, t.channel,
                       t.amount, t.score
@@ -129,7 +139,7 @@ def render(ctx: dict) -> None:
                         WHEN 'MEDIUM' THEN 2 ELSE 3 END, a.created_at DESC LIMIT 6"""
         )
         if alerts.empty:
-            theme.empty("Aucune alerte.")
+            theme.empty(theme.t("dashboard.no_alerts"))
         else:
             for _, a in alerts.iterrows():
                 st.markdown(f"""
@@ -140,15 +150,16 @@ def render(ctx: dict) -> None:
                   </div>
                   <div style="display:flex;gap:6px;align-items:center">
                     {theme.risk_badge(a['priority'])}
-                    {theme.badge(a['status'], a['status'].lower())}
+                    {theme.badge(theme.status_label(a['status']), a['status'].lower())}
                   </div>
                 </div>""", unsafe_allow_html=True)
 
     with c4:
-        theme.section("Activité récente", "Journal d'audit")
+        theme.section(theme.t("dashboard.recent_activity"),
+                      theme.t("dashboard.recent_hint"))
         logs = db.query_df("SELECT actor, action, ts FROM audit_logs ORDER BY id DESC LIMIT 7")
         if logs.empty:
-            theme.empty("Aucune activité.")
+            theme.empty(theme.t("dashboard.no_activity"))
         else:
             for _, log in logs.iterrows():
                 st.markdown(f"""
@@ -158,7 +169,7 @@ def render(ctx: dict) -> None:
                   <span class="s">{log['ts'][11:16]}</span>
                 </div>""", unsafe_allow_html=True)
 
-    theme.section("Synthèse par canal")
+    theme.section(theme.t("dashboard.synthesis"))
     rows = []
     for channel in ml.CHANNELS:
         sub = tx[tx["channel"] == channel] if not tx.empty else tx
@@ -167,15 +178,12 @@ def render(ctx: dict) -> None:
         avg = float(sub["score"].mean()) if n else 0.0
         amount = float(sub["amount"].sum()) if n else 0.0
         rows.append({
-            "Canal": ml.CHANNELS[channel]["label"],
-            "Transactions": n,
-            "Blocages": n_block,
-            "Taux de blocage": f"{(n_block / n * 100):.2f} %" if n else "—",
-            "Score moyen": round(avg, 1),
-            "Volume": f"{amount:,.0f} $".replace(",", " "),
+            theme.t("dashboard.col.channel"): ml.CHANNELS[channel]["label"],
+            theme.t("dashboard.col.transactions"): n,
+            theme.t("dashboard.col.blocks"): n_block,
+            theme.t("dashboard.col.block_rate"): f"{(n_block / n * 100):.2f} %" if n else "—",
+            theme.t("dashboard.col.avg_score"): round(avg, 1),
+            theme.t("dashboard.col.volume"): f"{amount:,.0f} $".replace(",", " "),
         })
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
-    st.caption(
-        "Le score de risque est un indice relatif (0-100) calibré sur la distribution du canal ; "
-        "il ne s'agit pas d'une probabilité de fraude. Une fraude n'est « confirmée » qu'après investigation."
-    )
+    st.caption(theme.t("dashboard.note"))

@@ -28,7 +28,21 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
-    last_login TEXT
+    last_login TEXT,
+    password_hash TEXT,
+    mfa_secret TEXT,
+    mfa_enrolled INTEGER NOT NULL DEFAULT 0,
+    mfa_required INTEGER NOT NULL DEFAULT 0,
+    mfa_last_step INTEGER,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT,
+    locale TEXT NOT NULL DEFAULT 'fr',
+    theme TEXT NOT NULL DEFAULT 'dark',
+    density TEXT NOT NULL DEFAULT 'comfortable',
+    high_contrast INTEGER NOT NULL DEFAULT 0,
+    reduced_motion INTEGER NOT NULL DEFAULT 0,
+    large_text INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS transactions (
@@ -47,11 +61,14 @@ CREATE TABLE IF NOT EXISTS transactions (
     explanation_ref TEXT NOT NULL,
     features_json TEXT NOT NULL,
     preview_json TEXT NOT NULL,
+    source_hash TEXT,
+    import_batch_id TEXT,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(occurred_at);
 CREATE INDEX IF NOT EXISTS idx_tx_channel ON transactions(channel);
 CREATE INDEX IF NOT EXISTS idx_tx_risk ON transactions(risk_level);
+CREATE INDEX IF NOT EXISTS idx_tx_decision ON transactions(decision);
 
 CREATE TABLE IF NOT EXISTS alerts (
     id TEXT PRIMARY KEY,
@@ -156,6 +173,61 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    ip TEXT,
+    user_agent TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS saved_views (
+    id TEXT PRIMARY KEY,
+    owner_email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    page TEXT NOT NULL,
+    filters_json TEXT NOT NULL,
+    is_shared INTEGER NOT NULL DEFAULT 0,
+    role_scope TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_views_page ON saved_views(page, owner_email);
+
+CREATE TABLE IF NOT EXISTS import_batches (
+    id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    total_rows INTEGER NOT NULL DEFAULT 0,
+    inserted INTEGER NOT NULL DEFAULT 0,
+    duplicates INTEGER NOT NULL DEFAULT 0,
+    rejected INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'COMPLETED',
+    errors_json TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    handled_by TEXT,
+    handled_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_resets_email ON password_resets(email, requested_at);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status);
+CREATE INDEX IF NOT EXISTS idx_alerts_priority ON alerts(priority);
+CREATE INDEX IF NOT EXISTS idx_inv_status ON investigations(status);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts);
+CREATE INDEX IF NOT EXISTS idx_notifications_email ON notifications(email, read);
 """
 
 
@@ -175,12 +247,66 @@ def connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA temp_store=MEMORY")
     return conn
+
+
+# Colonnes ajoutées après la première version du schéma. `migrate()` les crée
+# sur les bases existantes sans perte de données.
+_USER_COLUMNS = {
+    "password_hash": "TEXT",
+    "mfa_secret": "TEXT",
+    "mfa_enrolled": "INTEGER NOT NULL DEFAULT 0",
+    "mfa_required": "INTEGER NOT NULL DEFAULT 0",
+    "mfa_last_step": "INTEGER",
+    "failed_attempts": "INTEGER NOT NULL DEFAULT 0",
+    "locked_until": "TEXT",
+    "locale": "TEXT NOT NULL DEFAULT 'fr'",
+    "theme": "TEXT NOT NULL DEFAULT 'dark'",
+    "density": "TEXT NOT NULL DEFAULT 'comfortable'",
+    "high_contrast": "INTEGER NOT NULL DEFAULT 0",
+    "reduced_motion": "INTEGER NOT NULL DEFAULT 0",
+    "large_text": "INTEGER NOT NULL DEFAULT 0",
+    "updated_at": "TEXT",
+}
+_TX_COLUMNS = {"source_hash": "TEXT", "import_batch_id": "TEXT"}
+_VIEW_COLUMNS = {"role_scope": "TEXT"}
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def migrate() -> None:
+    with connect() as conn:
+        user_cols = _table_columns(conn, "users")
+        for name, ddl in _USER_COLUMNS.items():
+            if name not in user_cols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+        tx_cols = _table_columns(conn, "transactions")
+        for name, ddl in _TX_COLUMNS.items():
+            if name not in tx_cols:
+                conn.execute(f"ALTER TABLE transactions ADD COLUMN {name} {ddl}")
+        # L'index dépend de `source_hash` : il est créé après la migration, sinon
+        # `executescript` échoue sur une base antérieure à cette colonne.
+        if "source_hash" in _table_columns(conn, "transactions"):
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_source_hash "
+                "ON transactions(source_hash) WHERE source_hash IS NOT NULL"
+            )
+        view_cols = _table_columns(conn, "saved_views")
+        for name, ddl in _VIEW_COLUMNS.items():
+            if name not in view_cols:
+                conn.execute(f"ALTER TABLE saved_views ADD COLUMN {name} {ddl}")
+        conn.commit()
 
 
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        conn.commit()
+    migrate()
 
 
 def execute(sql: str, params: tuple = ()) -> int:
@@ -199,6 +325,11 @@ def executemany(sql: str, rows: list[tuple]) -> None:
 def query_df(sql: str, params: tuple = ()) -> pd.DataFrame:
     with connect() as conn:
         return pd.read_sql_query(sql, conn, params=params)
+
+
+def query_all(sql: str, params: tuple = ()) -> list[dict]:
+    with connect() as conn:
+        return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
 def query_one(sql: str, params: tuple = ()):

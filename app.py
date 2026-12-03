@@ -1,8 +1,10 @@
 """FraudGuard AI — plateforme de détection de fraude financière.
 
-Point d'entrée Streamlit. L'application fonctionne sans authentification : le rôle
-courant est un profil de démonstration, mais les permissions de navigation restent
-appliquées pour illustrer la séparation des responsabilités.
+Point d'entrée Streamlit. Le routage distingue trois états :
+
+1. visiteur non authentifié : page d'accueil publique ou parcours de connexion ;
+2. authentification en cours : MFA ou enrôlement MFA obligatoire ;
+3. session validée : application privée, filtrée par les permissions du rôle.
 
 Lancement :
     streamlit run app.py
@@ -27,6 +29,8 @@ from views import (  # noqa: E402
     detection,
     incidents,
     investigations,
+    landing,
+    login,
     models,
     monitoring,
     settings,
@@ -48,33 +52,62 @@ RENDERERS = {
     "settings": settings.render,
 }
 
+_AUTH_VIEWS = {"login", "mfa", "enroll", "reset"}
 
-def main() -> None:
-    theme.init_state()
-    with st.spinner("Initialisation du centre de supervision…"):
-        seed.ensure_seeded()
 
-    user = theme.current_user()
+def _public_router() -> None:
+    view = st.session_state.get("auth_view")
+    pending = auth.pending_user()
+    if view == "mfa":
+        if pending:
+            login.render_mfa()
+        else:
+            st.session_state["auth_view"] = "login"
+            st.rerun()
+        return
+    if view == "enroll":
+        if pending:
+            login.render_enroll()
+        else:
+            st.session_state["auth_view"] = "login"
+            st.rerun()
+        return
+    if view == "reset":
+        login.render_reset()
+        return
+    if view == "login":
+        login.render_login()
+        return
+    landing.render()
+
+
+def _authenticated(user: dict) -> None:
+    if not st.session_state.get("fg_seeded"):
+        with st.spinner("Initialisation du centre de supervision…"):
+            seed.ensure_seeded()
+        st.session_state["fg_seeded"] = True
+
+    theme.sync_user(user)
+    theme.inject_css()
+
     current = st.session_state.get("page", "dashboard")
     if not auth.can(user, current):
         current = "dashboard"
         st.session_state["page"] = current
 
-    theme.inject_css()
     page = theme.sidebar(user)
     if not auth.can(user, page):
         page = "dashboard"
-        st.session_state["page"] = page
-    else:
-        st.session_state["page"] = page
+    st.session_state["page"] = page
 
     search, period = theme.topbar(user)
     ctx = {
         "user": user,
-        "role": user["role"],
+        "role": auth.LEGACY_ROLE_MAP.get(user["role"], user["role"]),
         "period": period,
         "search": search,
         "page": page,
+        "lang": theme.lang(),
     }
 
     try:
@@ -88,6 +121,23 @@ def main() -> None:
             st.exception(exc)
         db.record_audit(user["email"], user["role"], "PAGE_RENDER_ERROR", page,
                         {"error": type(exc).__name__})
+
+
+def main() -> None:
+    theme.init_state()
+    with st.spinner("Préparation de la plateforme…"):
+        seed.ensure_base()
+
+    user = auth.current_user()
+    if not user:
+        st.session_state.pop("fg_seeded", None)
+        theme.inject_css()
+        _public_router()
+        return
+
+    if st.session_state.get("auth_view") in _AUTH_VIEWS:
+        st.session_state["auth_view"] = None
+    _authenticated(user)
 
 
 main()

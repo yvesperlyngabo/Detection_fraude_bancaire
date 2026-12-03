@@ -14,12 +14,25 @@ scorées, expliquées, transformées en alertes puis suivies jusqu'à l'investig
 
 ## ✨ Fonctionnalités
 
+- **Authentification serveur** : connexion e-mail / mot de passe, sessions à jeton haché,
+  verrouillage après 5 échecs et **MFA TOTP obligatoire** pour les administrateurs.
+- **Trois rôles réels** (`admin`, `analyst`, `viewer`) : menus filtrés et permissions revérifiées
+  côté serveur à chaque rendu, jamais uniquement masquées dans l'interface.
 - **11 pages métier** : tableau de bord, transactions, détection, alertes, investigations, modèles
   ML, surveillance, utilisateurs, audit, incidents et paramètres.
 - **3 pipelines ML dédiés** avec split temporel, seuils calibrés sur validation et artefacts
   versionnés.
 - **Scoring explicable** : jauge, niveau de risque, recommandation, signaux contributifs et
   explication en langage clair.
+- **Pagination serveur réelle** (`COUNT` + `LIMIT/OFFSET`) sur les transactions, alertes et
+  investigations, sans plafond arbitraire de 2 000 lignes.
+- **Exports CSV et PDF filtrés** portant sur l'ensemble du jeu de résultats, pas seulement sur la
+  page affichée.
+- **Vues sauvegardées** personnelles ou partagées par rôle, avec rechargement des filtres.
+- **Recherche globale multi-entités** (transactions, alertes, investigations, utilisateurs,
+  modèles, incidents, audit) filtrée selon les permissions du rôle.
+- **Import CSV robuste** par blocs, idempotent grâce à une empreinte SHA-256, avec déduplication,
+  rejets détaillés et historique des lots — sans limite de 500 lignes.
 - **File d'alertes priorisée** avec attribution, réattribution, notes et confirmation des actions
   sensibles.
 - **Investigations** avec classification finale `PENDING`, `CONFIRMED_FRAUD`, `FALSE_POSITIVE` ou
@@ -29,6 +42,8 @@ scorées, expliquées, transformées en alertes puis suivies jusqu'à l'investig
 - **Surveillance** : dérive des scores (test KS), intégrité des artefacts et alertes de gouvernance.
 - **Audit immuable** : journal en chaîne de hachés SHA-256, vérification d'intégrité, aucun secret
   ni donnée personnelle brute.
+- **i18n FR / EN**, thème sombre par défaut + clair, préférences d'accessibilité (contraste,
+  animations réduites, texte agrandi).
 - **Persistance SQLite** automatique, **Docker** prêt à l'emploi et **tests** de la plateforme.
 - **Responsive** desktop, laptop, tablette et smartphone : sidebar compacte, cartes empilées,
   tableaux défilables et animations légères.
@@ -40,34 +55,46 @@ scorées, expliquées, transformées en alertes puis suivies jusqu'à l'investig
 | Page | Contenu principal |
 |---|---|
 | **Tableau de bord** | Volume de transactions, fraudes confirmées, alertes ouvertes, répartition des risques et activité d'audit. |
-| **Transactions** | Filtres avancés (canal, risque, décision, montant, recherche), détail explicable et import CSV avec validation. |
+| **Transactions** | Filtres avancés (canal, risque, décision, montant, recherche), pagination serveur, détail explicable, exports CSV/PDF filtrés et import CSV idempotent. |
 | **Détection des fraudes** | Scoring manuel d'une transaction par canal, jauge, niveau, recommandation et signaux. |
-| **Alertes** | Priorités `CRITICAL` / `HIGH` / `MEDIUM` / `LOW`, fiches, attribution, notes, historique et création d'investigation. |
-| **Investigations** | Affectation, notes, classification finale, confirmation obligatoire et historique. |
+| **Alertes** | Priorités `CRITICAL` / `HIGH` / `MEDIUM` / `LOW`, filtres, tri, pagination, fiches, attribution, notes, historique, vues sauvegardées et création d'investigation. |
+| **Investigations** | Affectation, notes, classification finale, confirmation obligatoire, historique, filtres, tri et exports. |
 | **Modèles ML** | Cartes par canal, métriques de test, intégrité SHA-256, activation contrôlée et candidats expérimentaux non déployés. |
 | **Surveillance** | État par canal, dérive, distribution production/référence et vérification globale des artefacts. |
-| **Utilisateurs** | Annuaire de démonstration, rôles, périmètre d'accès et charge par enquêteur. |
+| **Utilisateurs** | Création de comptes, rôles, activation, MFA, réinitialisation de mot de passe, charge par enquêteur et audit. |
 | **Audit** | Journal chaîné, filtres, vérification d'intégrité, acteurs et actions sensibles. |
 | **Incidents** | Déclaration, sévérité, statut, responsable, note de suivi et historique. |
-| **Paramètres** | Profil, thème, notifications, gouvernance ML, politique de rétention et export de configuration sans secret. |
+| **Paramètres** | Profil, apparence, accessibilité, notifications, sécurité (mot de passe, MFA, sessions), gouvernance ML et export de configuration sans secret. |
 
 ---
 
-## 🎭 Rôles de démonstration (sans authentification)
+## 🔐 Authentification et rôles
 
-L'application fonctionne **volontairement sans connexion, sans mot de passe et sans MFA**. Le rôle
-courant se choisit dans la barre latérale ; il sert à illustrer la séparation des responsabilités.
+L'application est protégée par une authentification serveur. Les sessions sont stockées sous forme
+de jeton haché ; aucun mot de passe, secret TOTP ou jeton brut n'est journalisé.
+
+- Seul le compte administrateur historique est créé au premier démarrage :
+  `yvesperlyngabo@fraudguard.local`.
+- Au premier accès, la connexion impose l'enrôlement MFA (TOTP) tant qu'aucun secret n'est
+  configuré. L'application invite ensuite à changer le mot de passe initial depuis
+  **Paramètres → Sécurité**.
+- Les comptes analyste et observateur sont créés par un administrateur depuis la page
+  **Utilisateurs** ; aucun compte de démonstration n'est provisionné automatiquement.
+- Après 5 échecs consécutifs, le compte est verrouillé pendant 15 minutes.
+- La demande de réinitialisation de mot de passe est journalisée et notifiée aux administrateurs ;
+  aucun fournisseur SMTP n'est configuré dans cette version.
+- Le changement de mot de passe et la révocation des autres sessions sont disponibles dans
+  **Paramètres → Sécurité**.
 
 | Rôle | Périmètre principal |
 |---|---|
-| `admin` | Accès complet, y compris la gestion des utilisateurs. |
-| `analyst` | Transactions, détection, alertes, investigations, modèles, surveillance, incidents. |
-| `investigator` | Transactions, alertes, investigations, surveillance, incidents. |
-| `auditor` | Transactions, modèles, surveillance, audit, incidents. |
-| `viewer` | Consultation : tableau de bord, transactions, modèles, surveillance, paramètres. |
+| `admin` | Les 11 pages, activation des modèles, gestion des comptes, audit, incidents, gouvernance. |
+| `analyst` | Transactions, détection, alertes, investigations, modèles, surveillance, incidents, paramètres personnels. |
+| `viewer` | Tableau de bord, surveillance, modèles en lecture, paramètres personnels. |
 
-Les permissions sont appliquées par le routeur et la navigation est filtrée par rôle. Les noms et
-adresses présents dans l'annuaire sont des **données de démonstration**, pas des comptes réels.
+Les permissions sont appliquées par le routeur et la navigation est filtrée par rôle. Les actions
+sensibles (activation de modèle, clôture d'incident, révocation de sessions, exports) demandent une
+confirmation explicite et sont enregistrées dans le journal d'audit.
 
 ---
 
@@ -149,24 +176,30 @@ modification ou suppression locale est donc détectable via `verify_audit_chain(
 
 ```
 .
-├── app.py                     # Routeur Streamlit, sidebar, topbar, RBAC de démonstration
+├── app.py                     # Routeur public/privé, session, sidebar, topbar, RBAC
 ├── core/
-│   ├── auth.py                # Annuaire, rôles, permissions, navigation
-│   ├── db.py                  # SQLite, schéma, audit chaîné SHA-256, notifications
+│   ├── auth.py                # Authentification, MFA, sessions, rôles et permissions
+│   ├── security.py            # PBKDF2, TOTP RFC 6238, jetons de session
+│   ├── db.py                  # SQLite, schéma/migrations, audit chaîné SHA-256
+│   ├── i18n.py                # Traductions FR / EN
+│   ├── imports.py             # Import CSV idempotent par blocs
+│   ├── export.py              # Exports CSV (UTF-8 BOM) et PDF
+│   ├── search.py              # Recherche globale multi-entités filtrée
 │   ├── ml.py                  # Chargement des artefacts, scoring, seuils, explications
 │   ├── seed.py                # Jeu de démonstration généré depuis les artefacts
-│   └── services.py            # Transactions, alertes, investigations, modèles, incidents
+│   └── services.py            # Requêtes paginées, exports, vues sauvegardées, métier
 ├── ui/
 │   ├── theme.py               # Thème dark/light, composants, sidebar, topbar, graphiques
+│   ├── components.py          # Pagination, exports, vues sauvegardées, refus d'accès
 │   └── details.py             # Panneau de détail d'une transaction
-├── views/                     # Les 11 pages métier
+├── views/                     # Landing, login/MFA et 11 pages métier
 ├── model/
 │   ├── sources.py             # Features et splits des 3 sources
 │   ├── train_sources.py       # Entraînement et évaluation (hors runtime)
 │   └── artifacts/             # Modèles sérialisés + résumés JSON (versionnés)
 ├── tests/
 │   ├── test_sources.py        # Features, causalité, artefacts
-│   └── test_platform.py       # Persistance, audit, RBAC, cohérence, smoke tests Streamlit
+│   └── test_platform.py       # Auth/MFA, RBAC, pagination, exports, import, smoke tests
 ├── legacy/                    # Anciens scripts conservés pour référence
 ├── Dockerfile
 ├── docker-compose.yml
@@ -198,6 +231,11 @@ streamlit run app.py
 
 L'application s'ouvre sur **http://localhost:8501**. La base `data/fraudguard.db` est créée et
 initialisée automatiquement au premier lancement.
+
+Au premier accès, connectez-vous avec le compte administrateur
+`yvesperlyngabo@fraudguard.local` / `admin`. L'application impose alors l'enrôlement MFA, puis
+invite à définir un mot de passe conforme à la politique (10 caractères minimum, majuscule,
+minuscule, chiffre et symbole) depuis **Paramètres → Sécurité**.
 
 ### Variables d'environnement
 
@@ -264,11 +302,12 @@ La suite couvre :
 - les features des trois sources, l'absence de fuite de label et la causalité de l'historique ;
 - la cohérence des artefacts et des métriques ;
 - la persistance SQLite, l'intégrité de l'audit et l'absence de PII ;
-- les permissions par rôle et les workflows alerte → investigation ;
+- l'authentification, le MFA TOTP, le verrouillage et les permissions par rôle ;
+- la pagination serveur, les exports CSV/PDF, les vues sauvegardées et la recherche globale ;
+- l'import CSV idempotent et le rejet des lignes invalides ;
 - le rendu des 11 pages Streamlit (smoke test `AppTest`).
 
-Validation locale de référence : **15 tests réussis**. Les 11 pages ont également été parcourues
-sous les 5 rôles de démonstration sans exception de rendu.
+Validation locale de référence : **24 tests réussis**.
 
 ---
 
@@ -276,8 +315,9 @@ sous les 5 rôles de démonstration sans exception de rendu.
 
 - PaySim reste un jeu simulé : la performance mobile money (AUC-PR ≈ 0,34) est un plancher réaliste,
   pas une promesse de production.
-- Le rôle est un sélecteur de démonstration : cette application n'est pas destinée à être exposée
-  telle quelle sur Internet sans un vrai contrôle d'accès.
+- Le MFA repose sur TOTP ; aucune intégration SSO / WebAuthn n'est fournie.
+- La réinitialisation de mot de passe enregistre une demande et notifie les administrateurs dans
+  l'application ; aucun envoi d'e-mail SMTP n'est branché.
 - La base SQLite convient à une démo mono-instance ; une production multi-utilisateurs nécessiterait
   PostgreSQL et une gestion de concurrence adaptée.
 - La dérive est détectée par test KS ; aucun réentraînement automatique n'est déclenché.

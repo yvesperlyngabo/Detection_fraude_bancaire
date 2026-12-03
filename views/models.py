@@ -5,7 +5,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from core import ml, services
+from core import auth, ml, services
 from ui import theme
 
 
@@ -19,20 +19,21 @@ def _card(model: dict) -> None:
         <div>
           <div class="fg-kicker">{ml.CHANNELS[model['channel']]['label']}</div>
           <div style="font-family:'Space Grotesk';font-size:1.1rem;font-weight:700">{model['name']}</div>
-          <div class="fg-kicker">{model['version']} · entraîné le {model['trained_at'][:10]}</div>
+          <div class="fg-kicker">{model['version']} · {theme.t('models.trained')} {model['trained_at'][:10]}</div>
         </div>
         <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
-          {theme.badge(status, status.lower())}
-          {theme.badge('ACTIF', 'low') if active else theme.badge('INACTIF', 'neutral')}
+          {theme.badge(theme.status_label(status), status.lower())}
+          {theme.badge(theme.t('models.active'), 'low') if active
+           else theme.badge(theme.t('models.inactive'), 'neutral')}
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px">
         <div><div class="fg-kicker">ROC-AUC</div><div style="font-weight:700">{model['roc_auc']:.3f}</div></div>
         <div><div class="fg-kicker">Avg. Precision</div><div style="font-weight:700">{model['auc_pr']:.3f}</div></div>
         <div><div class="fg-kicker">F1</div><div style="font-weight:700">{model['f1_score']:.3f}</div></div>
-        <div><div class="fg-kicker">Précision</div><div style="font-weight:700">{model['precision_score']:.3f}</div></div>
-        <div><div class="fg-kicker">Rappel</div><div style="font-weight:700">{model['recall_score']:.3f}</div></div>
-        <div><div class="fg-kicker">Seuil F1</div><div style="font-weight:700">{model['threshold_f1']:.3f}</div></div>
+        <div><div class="fg-kicker">{theme.t('models.precision')}</div><div style="font-weight:700">{model['precision_score']:.3f}</div></div>
+        <div><div class="fg-kicker">{theme.t('models.recall')}</div><div style="font-weight:700">{model['recall_score']:.3f}</div></div>
+        <div><div class="fg-kicker">{theme.t('models.threshold')}</div><div style="font-weight:700">{model['threshold_f1']:.3f}</div></div>
       </div>
       <div style="margin-top:12px;font-size:.72rem;color:var(--muted);word-break:break-all">
         SHA-256 : {model['sha256'][:24]}…
@@ -43,16 +44,14 @@ def _card(model: dict) -> None:
 
 def render(ctx: dict) -> None:
     theme.page_header(
-        "◈", "Registre des modèles", "Modèles Machine Learning",
-        "Trois pipelines supervisés : Card Banking, Mobile Money et E-commerce Payment.",
+        "◈", theme.t("models.eyebrow"), theme.t("page.models.title"),
+        theme.t("page.models.subtitle"),
     )
-    st.info(
-        "Aucune activation ni réentraînement automatique. Un modèle ne peut être activé que s'il est "
-        "VALIDATED, si son artefact est intact et si un administrateur confirme l'action."
-    )
+    st.info(theme.t("models.info"))
 
     rows = services.list_models()
     model_rows = [r.to_dict() for _, r in rows.iterrows()]
+    can_activate = auth.has_perm(ctx["user"], "models.activate")
     for start in range(0, len(model_rows), 3):
         chunk = model_rows[start:start + 3]
         cols = st.columns(3)
@@ -61,57 +60,63 @@ def render(ctx: dict) -> None:
                 _card(model)
                 ok, message = services.verify_model_integrity(model)
                 st.caption(("🟢 " if ok else "🔴 ") + message)
-                with st.expander("Contrôles & activation"):
-                    if st.button("Vérifier l'intégrité", key=f"check_{model['id']}", width="stretch"):
+                with st.expander(theme.t("models.controls")):
+                    if st.button(theme.t("models.integrity"), key=f"check_{model['id']}",
+                                 width="stretch"):
                         if ok:
                             st.success(message)
                         else:
                             services.register_failed_check(model["id"], ctx["user"]["email"],
                                                            ctx["role"], message)
                             st.error(message)
-                    can_activate = (model["status"] == "VALIDATED" and not bool(model["active"]) and ok)
-                    confirm = st.checkbox("Confirmer l'activation", key=f"confirm_model_{model['id']}",
-                                          disabled=not can_activate)
-                    if st.button("Activer ce modèle", type="primary", key=f"activate_{model['id']}",
-                                 disabled=not (can_activate and confirm), width="stretch"):
+                    allowed = (model["status"] == "VALIDATED" and not bool(model["active"])
+                               and ok and can_activate)
+                    confirm = st.checkbox(theme.t("models.confirm_activation"),
+                                          key=f"confirm_model_{model['id']}",
+                                          disabled=not allowed)
+                    if st.button(theme.t("models.activate"), type="primary",
+                                 key=f"activate_{model['id']}",
+                                 disabled=not (allowed and confirm), width="stretch"):
                         try:
                             services.activate_model(model["id"], ctx["user"]["email"], ctx["role"])
-                            st.success(f"{model['name']} activé pour le canal.")
+                            st.success(theme.t("models.activated", name=model["name"]))
                             st.rerun()
                         except ValueError as exc:
                             st.error(str(exc))
                     if model["status"] != "VALIDATED":
-                        st.warning("Activation bloquée : conditions de validation non remplies.")
+                        st.warning(theme.t("models.blocked"))
 
-    theme.section("Comparaison des performances", "Average Precision = AUC-PR")
+    theme.section(theme.t("models.comparison"), "Average Precision = AUC-PR")
     chart = pd.DataFrame({
-        "Modèle": rows["name"] + " · " + rows["channel"].map(
+        theme.t("models.metric"): rows["name"] + " · " + rows["channel"].map(
             {c: ml.CHANNELS[c]["label"] for c in ml.CHANNELS}),
         "Average Precision": rows["auc_pr"],
         "ROC-AUC": rows["roc_auc"],
-        "Statut": rows["status"],
+        theme.t("models.status"): rows["status"].map(theme.status_label),
     })
+    measure = theme.t("models.measure")
     fig = px.bar(
-        chart.melt(id_vars=["Modèle", "Statut"], value_vars=["Average Precision", "ROC-AUC"],
-                   var_name="Métrique", value_name="Valeur"),
-        x="Modèle", y="Valeur", color="Métrique", barmode="group",
+        chart.melt(id_vars=[theme.t("models.metric"), theme.t("models.status")],
+                   value_vars=["Average Precision", "ROC-AUC"],
+                   var_name=measure, value_name=theme.t("models.value")),
+        x=measure, y=theme.t("models.value"),
+        color=measure, barmode="group",
         color_discrete_sequence=[theme.PRIMARY, theme.CYAN],
     )
-    fig.update_layout(height=340, title="Performances du registre", xaxis_title="")
+    fig.update_layout(height=340, title=theme.t("models.performance_title"), xaxis_title="")
     st.plotly_chart(theme.style_fig(fig), width="stretch")
 
-    theme.section("Détail du registre")
-    st.dataframe(
-        rows[["channel", "name", "version", "status", "roc_auc", "auc_pr", "precision_score",
-              "recall_score", "f1_score", "threshold_f1", "trained_at", "active"]],
-        width="stretch", hide_index=True,
-    )
-    st.caption(
-        "Les métriques sont calculées sur le jeu de test temporel du canal. "
-        "Les seuils F1/F2 sont calibrés sur la validation, jamais sur le test."
-    )
+    theme.section(theme.t("models.detail"))
+    display = rows[["channel", "name", "version", "status", "roc_auc", "auc_pr",
+                    "precision_score", "recall_score", "f1_score", "threshold_f1",
+                    "trained_at", "active"]].copy()
+    display["channel"] = display["channel"].map(
+        {c: ml.CHANNELS[c]["label"] for c in ml.CHANNELS})
+    display["status"] = display["status"].map(theme.status_label)
+    st.dataframe(display, width="stretch", hide_index=True)
+    st.caption(theme.t("models.note"))
 
-    theme.section("Candidats expérimentaux", "Non déployés — aucune activation possible")
+    theme.section(theme.t("models.candidates"))
     candidates = []
     for channel in ml.CHANNELS:
         art = ml.load_artifact(channel)
@@ -120,19 +125,16 @@ def render(ctx: dict) -> None:
             if name == art["model_nom"]:
                 continue
             candidates.append({
-                "Canal": ml.CHANNELS[channel]["label"],
-                "Candidat": name,
-                "AUC-PR validation": round(float(row["AUC-PR val"]), 4),
-                "Rappel": round(float(row["rappel"]), 4),
-                "Précision": round(float(row["precision"]), 4),
+                theme.t("models.channel"): ml.CHANNELS[channel]["label"],
+                theme.t("models.candidate"): name,
+                theme.t("models.candidate_auc"): round(float(row["AUC-PR val"]), 4),
+                theme.t("models.recall"): round(float(row["rappel"]), 4),
+                theme.t("models.precision"): round(float(row["precision"]), 4),
                 "F1": round(float(row["f1"]), 4),
-                "Statut": "EXPERIMENTAL — non déployé",
+                theme.t("models.status"): theme.t("models.experimental"),
             })
     if candidates:
         st.dataframe(pd.DataFrame(candidates), width="stretch", hide_index=True)
-        st.caption(
-            "Ces candidats ont été évalués pendant l'entraînement mais ne disposent d'aucun artefact "
-            "de production enregistré. Leur activation est donc impossible depuis cette interface."
-        )
+        st.caption(theme.t("models.candidates_note"))
     else:
-        theme.empty("Aucun candidat expérimental enregistré.")
+        theme.empty(theme.t("models.empty"))
